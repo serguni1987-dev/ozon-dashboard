@@ -14,9 +14,8 @@ import ollama
 import pandas as pd
 import streamlit as st
 from google.oauth2.service_account import Credentials
-from unitka import checklist, config, freshness
+from unitka import checklist, config, freshness, today_view
 from unitka.ai_sql_safety import get_schema, read_query
-from unitka.calc_action_plan import build_tasks
 
 st.set_page_config(page_title="Пульт Ozon AI", layout="wide")
 MODEL = config.AI_MODEL
@@ -24,13 +23,6 @@ KEEP_ALIVE = "1h"
 CHECKLIST_PATH = str(Path(config.DB_PATH).with_name("checklist.db"))
 LAST_OK = Path(config.PROJECT) / "_logs" / "last_update_ok.txt"
 
-# Порядок важности и подписи правил плана действий (суммы разных видов не складываются).
-RULES = {
-    "negative_margin": (0, "Отрицательная маржа", "Убыток за 30 дней"),
-    "price_below_min": (0, "Цена ниже расчётного порога", "Ценовой разрыв на остатке (не денежный убыток)"),
-    "out_of_stock": (1, "Нет в наличии", "Упущенная выручка за неделю (оценка, не прибыль)"),
-    "dead_stock": (2, "Неликвид", "Капитал в товаре (не убыток)"),
-}
 STATE_LABEL = {
     checklist.NEW: "🆕 Новая",
     checklist.IN_PROGRESS: "🔧 В работе",
@@ -72,13 +64,11 @@ def warm_up(model):
 def load_today(db_revision):
     conn = open_readonly()
     try:
-        tasks = build_tasks(conn.cursor())
+        tasks, passports = today_view.load_snapshot(conn.cursor())
         fresh = freshness.collect(conn)
     finally:
         conn.close()
-    plain = [{"rule_id": t.rule_id, "sku": str(t.sku), "offer_id": t.offer_id or "", "problem": t.problem,
-              "action": t.action, "effect": float(t.money_impact)} for t in tasks]
-    return plain, fresh
+    return tasks, passports, fresh
 
 
 def last_success_text():
@@ -107,22 +97,45 @@ def render_freshness(items):
         st.caption("Статус считается по датам внутри базы. Источники «вручную» нужно обновлять самому.")
 
 
-def render_task(task, record, now):
+def passport_line(p):
+    parts = []
+    if p.get("stock") is not None:
+        parts.append(f"остаток {int(p['stock'])} шт.")
+    if p.get("price"):
+        parts.append(f"цена {money(p['price'])}")
+    if p.get("min_price"):
+        parts.append(f"порог {money(p['min_price'])}")
+    if p.get("sold_14d") is not None:
+        parts.append(f"продано за 14 дн.: {int(p['sold_14d'])} шт.")
+    if p.get("days_no_sales"):
+        parts.append(f"без продаж {int(p['days_no_sales'])} дн.")
+    return " · ".join(parts)
+
+
+def render_card(card, record, now):
     state = checklist.effective_state(record, now)
-    key = f"{task['rule_id']}|{task['sku']}"
-    left, right = st.columns([5, 4])
-    with left:
-        st.markdown(f"**{task['offer_id'] or task['sku']}** · {task['problem']}")
-        st.caption(f"{task['action']} · {money(task['effect'])}")
-    with right:
-        st.caption(STATE_LABEL.get(state, state))
-        cols = st.columns(3)
-        for col, (label, status) in zip(cols, (("В работу", checklist.IN_PROGRESS),
-                                              ("Сделано", checklist.DONE),
-                                              ("Не актуально", checklist.DISMISSED))):
-            if col.button(label, key=f"{status}|{key}", disabled=(state == status)):
-                checklist.set_status(CHECKLIST_PATH, task["rule_id"], task["sku"], status)
-                st.rerun()
+    key = f"{today_view.CARD_RULE}|{card['sku']}"
+    with st.container(border=True):
+        left, right = st.columns([6, 4])
+        with left:
+            st.markdown(f"**{card['offer_id']}**")
+            line = passport_line(card["passport"])
+            if line:
+                st.caption(line)
+            for t in card["tasks"]:
+                st.markdown(f"- {t['problem']}")
+                st.caption(f"{t['action']} · {money(t['effect'])} ({today_view.KIND.get(t['rule_id'], 'оценка')})")
+            for note in card["notes"]:
+                st.warning(note)
+        with right:
+            st.caption(STATE_LABEL.get(state, state))
+            cols = st.columns(3)
+            for col, (label, status) in zip(cols, (("В работу", checklist.IN_PROGRESS),
+                                                  ("Сделано", checklist.DONE),
+                                                  ("Не актуально", checklist.DISMISSED))):
+                if col.button(label, key=f"{status}|{key}", disabled=(state == status)):
+                    checklist.set_status(CHECKLIST_PATH, today_view.CARD_RULE, card["sku"], status)
+                    st.rerun()
 
 
 def render_today():
@@ -132,7 +145,7 @@ def render_today():
         load_today.clear()
         st.rerun()
     try:
-        tasks, fresh = load_today(revision())
+        tasks, passports, fresh = load_today(revision())
     except Exception as exc:
         st.error("Не удалось прочитать базу или посчитать задачи.")
         st.code(str(exc), language="text")
@@ -141,48 +154,36 @@ def render_today():
 
     now = datetime.datetime.now()
     records = checklist.get_all(CHECKLIST_PATH)
-    visible = []
-    for t in tasks:
-        state = checklist.effective_state(records.get((t["rule_id"], t["sku"])), now)
-        if state in (checklist.DISMISSED, checklist.DONE):
-            continue
-        visible.append(t)
+    cards = today_view.group_by_sku(tasks, passports)
 
-    st.subheader("Что требует внимания")
-    sums = {rid: sum(t["effect"] for t in visible if t["rule_id"] == rid) for rid in RULES}
-    cols = st.columns(len(RULES))
-    for col, (rid, (_, title, kind)) in zip(cols, RULES.items()):
-        count = len([t for t in visible if t["rule_id"] == rid])
-        col.metric(title, f"{count} шт.")
-        col.caption(f"{money(sums[rid])} · {kind}")
-    st.caption("Суммы разных видов не складываются: у них разный смысл и периоды; товары могут повторяться. "
-               "Задачи считаются по настройкам по умолчанию, без листа НАСТРОЙКИ в Google Sheets.")
+    def card_state(card):
+        return checklist.effective_state(records.get((today_view.CARD_RULE, card["sku"])), now)
 
-    if not visible:
+    open_cards = [c for c in cards if card_state(c) not in (checklist.DONE, checklist.DISMISSED)]
+    closed_cards = [c for c in cards if c not in open_cards]
+
+    st.subheader(f"Что требует внимания: товаров {len(open_cards)}")
+    rules_order = ["negative_margin", "price_below_min", "out_of_stock", "dead_stock"]
+    cols = st.columns(len(rules_order))
+    for col, rid in zip(cols, rules_order):
+        found = [t for c in open_cards for t in c["tasks"] if t["rule_id"] == rid]
+        col.metric(today_view.TITLE[rid], f"{len(found)} шт.")
+        col.caption(f"{money(sum(t['effect'] for t in found))} · {today_view.KIND[rid]}")
+    st.caption("Суммы разных видов не складываются: у них разный смысл и периоды. «Ценовой разрыв» считается "
+               "по текущему остатку (часто 1 шт.). Задачи считаются по настройкам по умолчанию, "
+               "без листа НАСТРОЙКИ в Google Sheets.")
+
+    if not open_cards:
         st.success("Открытых задач нет.")
-    for rid, (_, title, _) in sorted(RULES.items(), key=lambda kv: kv[1][0]):
-        group = sorted((t for t in visible if t["rule_id"] == rid), key=lambda t: -t["effect"])
-        if not group:
-            continue
-        st.markdown(f"#### {title} · {len(group)}")
-        show_all = st.checkbox(f"Показать все ({len(group)})", key=f"all|{rid}") if len(group) > 8 else True
-        for task in group if show_all else group[:8]:
-            render_task(task, records.get((task["rule_id"], task["sku"])), now)
+    show_all = st.checkbox(f"Показать все карточки ({len(open_cards)})", key="all_cards") if len(open_cards) > 15 else True
+    for card in open_cards if show_all else open_cards[:15]:
+        render_card(card, records.get((today_view.CARD_RULE, card["sku"])), now)
 
-    others = [t for t in visible if t["rule_id"] not in RULES]
-    if others:
-        st.markdown(f"#### Прочее · {len(others)}")
-        for task in others[:8]:
-            render_task(task, records.get((task["rule_id"], task["sku"])), now)
-
-    closed = [t for t in tasks if checklist.effective_state(records.get((t["rule_id"], t["sku"])), now)
-              in (checklist.DONE, checklist.DISMISSED)]
-    if closed:
-        with st.expander(f"Закрытые задачи: {len(closed)}"):
-            for t in closed:
-                rec = records.get((t["rule_id"], t["sku"]), {})
-                st.write(f"{t['offer_id'] or t['sku']} · {t['problem']} · {STATE_LABEL.get(rec.get('status'), '')}"
-                         f" ({rec.get('updated_at', '')})")
+    if closed_cards:
+        with st.expander(f"Закрытые карточки: {len(closed_cards)}"):
+            for c in closed_cards:
+                rec = records.get((today_view.CARD_RULE, c["sku"]), {})
+                st.write(f"{c['offer_id']} · {STATE_LABEL.get(rec.get('status'), '')} ({rec.get('updated_at', '')})")
 
 
 @st.cache_data(ttl=300, max_entries=4)
