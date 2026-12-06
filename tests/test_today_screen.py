@@ -78,7 +78,7 @@ def test_monthly_report_status_by_day_of_month():
 
 def test_period_table_uses_end_of_latest_period():
     it = by_name(None)["ABC/XYZ"]
-    assert it["period_to"] == "13.11.2026" and it["status"] == freshness.STALE
+    assert it["period_to"] == "13.11.2026" and it["status"] == freshness.INFO
 
 
 def test_empty_and_missing_tables_do_not_crash():

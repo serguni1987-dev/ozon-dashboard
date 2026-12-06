@@ -10,12 +10,14 @@ import sqlite3
 from datetime import date, datetime, timedelta
 
 OK, STALE, OLD, EMPTY, MISSING = "ok", "stale", "old", "empty", "missing"
+INFO = "info"
 STATUS_TEXT = {
     OK: "🟢 Свежо",
     STALE: "🟡 Устарело",
     OLD: "🔴 Давно не обновлялось",
     EMPTY: "⚪ Нет данных",
     MISSING: "⚫ Таблицы нет",
+    INFO: "\u2139\ufe0f \u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u043e",
 }
 
 # kind: date - колонка с датой, ts - отметка времени, month - 'ГГГГ-ММ', period - 'ГГГГ-ММ-ДД_ГГГГ-ММ-ДД'
@@ -34,20 +36,18 @@ SOURCES = [
     dict(name="Воронка и аналитика (вручную)", table="analytics_manual", col="date", kind="date", limit=7,
          mode="вручную", loaded_col="loaded_at",
          note="Загрузите отчёт Ozon .xlsx в разделе «Чат», боковая панель."),
-    dict(name="Возвраты", table="returns_daily", col="date", kind="date", limit=30, mode="авто",
+    dict(name="Возвраты", table="returns_daily", col="date", kind="date", limit=30, status_from_loaded=True, loaded_sql="SELECT MAX(fetched_at) FROM load_log WHERE status='ok'", mode="авто",
          loaded_col="fetched_at", note="Возвратов мало, редкие даты - норма."),
     dict(name="Прогноз продаж", table="forecast", col="created_at", kind="ts", limit=36, mode="авто"),
     dict(name="Рейтинг контента", table="sku_content_rating", col="updated_at", kind="ts", limit=36, mode="авто"),
     dict(name="ABC/XYZ", table="abc_xyz", col="period", kind="period", limit=14, mode="авто",
-         loaded_col="fetched_at", note="Пересчитывается отдельно от ежедневного запуска."),
+         loaded_col="fetched_at", info=True, note="\u041d\u043e\u0432\u044b\u0439 \u0440\u0430\u0441\u0447\u0451\u0442 ABC/XYZ \u043d\u0430 \u0441\u043e\u0433\u043b\u0430\u0441\u043e\u0432\u0430\u043d\u0438\u0438 \u0438 \u043d\u0435 \u043f\u0443\u0431\u043b\u0438\u043a\u0443\u0435\u0442\u0441\u044f; \u043b\u0438\u0441\u0442 \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0435\u0442 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043e\u043f\u0443\u0431\u043b\u0438\u043a\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u0441\u043d\u0438\u043c\u043e\u043a."),
     dict(name="Реклама (Performance API)", table="ad_campaigns_daily", col="date", kind="date", limit=3,
          mode="авто", unused_if_empty=True,
          note="Строк нет: платная реклама не ведётся или загрузка не подключена."),
     dict(name="Отзывы", table="sku_reviews", col="fetched_at", kind="ts", limit=36, mode="авто",
          unused_if_empty=True, note="Загрузка отзывов не подключена."),
-    dict(name="Отправления в обработке (FBS)", table="pending_orders", col="fetched_at", kind="ts", limit=26,
-         mode="авто", note="Нужна для контроля отгрузок FBS; в ежедневный запуск не входит."),
-    dict(name="Себестоимость (история)", table="product_cost_history", col="date_from", kind="date", limit=120,
+    dict(name="Себестоимость (история)", table="product_cost_history", col="date_from", kind="date", limit=120, info=True,
          mode="вручную", note="Если закупочные цены менялись, обновите себестоимость."),
 ]
 
@@ -174,6 +174,12 @@ def collect(conn, now: datetime | None = None) -> list[dict]:
         except (TypeError, ValueError, IndexError, AttributeError):
             item["status"] = STALE
             item["note"] = (item["note"] + " Не удалось разобрать даты.").strip()
+        if src.get("status_from_loaded"):
+            hb = _parse_dt(_scalar(conn, src["loaded_sql"]))
+            if hb:
+                item["status"] = _classify((now - hb).total_seconds() / 3600, 26)
+        if src.get("info"):
+            item["status"] = INFO
     return out
 
 
