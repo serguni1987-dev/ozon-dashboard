@@ -321,7 +321,7 @@ def write_kpi(sh, month_str, plan_total, fact):
     values = [
         [f"KPI — {month_str} (прошло {fact['days_passed']} из {fact['days_in_month']} дней)", "", "", "", "", "", ""],
         ["", "", "", "", "", "", ""],
-        ["KPI", "План (ИТОГО)", "Факт", "Прогноз", "Δ абс", "Δ %", "Статус"],
+        ["KPI", "План (ИТОГО)", "Факт", "Прогноз", "Δ прогноз−план", "Δ % к плану (прогноз)", "Статус"],
         ["", "", "", "", "", "", ""],
     ]
 
@@ -336,7 +336,7 @@ def write_kpi(sh, month_str, plan_total, fact):
             forecast_val = fact_val
         else:
             forecast_val = forecast_month(fact_val, fact["days_passed"], fact["days_in_month"])
-        delta_abs = fact_val - plan_val
+        delta_abs = forecast_val - plan_val   # прогноз месяца к плану, а не первые дни к целому месяцу
         delta_pct = (delta_abs / plan_val * 100) if plan_val != 0 else 0
         status = status_for(forecast_val, plan_val, direction)
         values.append([name, round(plan_val, 2), round(fact_val, 2),

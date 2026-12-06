@@ -182,8 +182,9 @@ def _revenue_compare(d_from, d_to):
     from_dt = datetime.strptime(d_from, "%Y-%m-%d")
     to_dt = datetime.strptime(d_to, "%Y-%m-%d")
     days = (to_dt - from_dt).days
-    prev_to = from_dt
-    prev_from = prev_to - timedelta(days=days)
+    prev_month_last = from_dt.replace(day=1) - timedelta(days=1)
+    prev_from = prev_month_last.replace(day=min(from_dt.day, prev_month_last.day))
+    prev_to = prev_from + timedelta(days=days)
     cur.execute("""
         SELECT COALESCE(SUM(sale_price + bonus + coinvestment), 0) FROM accruals
         WHERE date >= ? AND date < ?
@@ -198,6 +199,19 @@ def _revenue_compare(d_from, d_to):
         arrow = "⬆" if delta_pct > 0 else "⬇"
         delta_text = f"{arrow} {abs(delta_pct):.0f}% (было {previous:,.0f} ₽)"
     return current, delta_text
+
+
+def _analytics_age():
+    conn = connect()
+    try:
+        row = conn.execute("SELECT MAX(date) FROM analytics_manual").fetchone()
+    finally:
+        conn.close()
+    try:
+        last = date.fromisoformat(str(row[0])[:10])
+        return last, (date.today() - last).days
+    except (TypeError, ValueError):
+        return None, None
 
 
 def build(sh):
@@ -258,7 +272,7 @@ def build(sh):
     stock_capital = inventory_value(cur)      # весь товар на складах × себестоимость (как в Балансе)
     conn.close()
 
-    tax_data = build_taxes(2026, **tax_settings(sh))
+    tax_data = build_taxes(date.today().year, **tax_settings(sh))
     total_burden = tax_data["tax_to_pay"] + tax_data["total_contrib"]
     cash = get_manual_inputs(sh)
     cash_gap = 0.0
@@ -425,7 +439,7 @@ def main():
     values.append(["KPI — ОТКЛОНЕНИЯ ОТ ПЛАНА", "", "", "", ""])
     if res["kpi_deviations"]:
         for k in res["kpi_deviations"]:
-            line = f"{k['status']} {k['name']}: план {k['plan']} / факт {k['fact']} ({k['delta']})"
+            line = f"{k['status']} {k['name']}: план {k['plan']} / факт {k['fact']} / прогноз {k['forecast']} (Δ {k['delta']}%)"
             values.append([line, "", "", "", ""])
     else:
         values.append(["Все KPI в норме", "", "", "", ""])
@@ -433,6 +447,9 @@ def main():
 
     # 4. План работы по воронке
     values.append(["ПЛАН РАБОТЫ ПО ВОРОНКЕ (топ-10)", "", "", "", ""])
+    last_an, age_an = _analytics_age()
+    if age_an is not None and age_an > 7:
+        values.append([f"⚠ Данные воронки старые: последняя дата {last_an:%d.%m.%Y} ({age_an} дн. назад). Загрузите отчёт «Аналитика» в «Пульте»: иначе список ниже недостоверен.", "", "", "", ""])
     if res["funnel_plan"]:
         for p in res["funnel_plan"][:10]:
             values.append([p["text"], "", "", "", ""])
