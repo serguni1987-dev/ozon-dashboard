@@ -137,6 +137,18 @@ def checklist_rows(sheet_ids: dict, sep: str = ",") -> tuple[list[list], list[in
     return rows, sections, steps
 
 
+def _text_dates(rows: list[list]) -> list[list]:
+    out = []
+    for i, r in enumerate(rows):
+        r = list(r)
+        if i >= FRESH_FIRST_ROW:
+            for c in (2, 3):
+                if r[c]:
+                    r[c] = "'" + str(r[c])
+        out.append(r)
+    return out
+
+
 def _open_db_readonly():
     from . import config
     uri = Path(config.DB_PATH).resolve().as_uri() + "?mode=ro"
@@ -222,6 +234,7 @@ def main() -> int:
         print("\nРежим просмотра: в таблицу ничего не записано.")
         return 0
 
+    top = _text_dates(top)
     import gspread
     from google.oauth2.service_account import Credentials
     from . import config
