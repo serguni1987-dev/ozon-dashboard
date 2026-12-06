@@ -260,4 +260,12 @@ if ($script:FailedCount -eq 0) {
     New-Item -ItemType Directory -Force -Path $okDir | Out-Null
     (Get-Date).ToString("s") | Set-Content -LiteralPath (Join-Path $okDir "last_update_ok.txt") -Encoding UTF8
 }
+# === ЧЕК-ЛИСТ: обновить блок свежести (после last_update_ok.txt; сбой не влияет на код выхода) ===
+Set-Location $ProjectRoot
+try {
+    Write-Host "[New] Обновление блока свежести в ЧЕК-ЛИСТЕ..." -ForegroundColor Yellow
+    [void](Invoke-CmdRetry "py" @("-m", "unitka.build_checklist", "--refresh") -MaxAttempts 2 -DelaySeconds 30)
+} catch {
+    Write-Host "  ЧЕК-ЛИСТ не обновлён: $_" -ForegroundColor Yellow
+}
 if ($script:FailedCount -gt 0) { exit 3 } else { exit 0 }
