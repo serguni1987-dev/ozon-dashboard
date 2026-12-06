@@ -25,7 +25,7 @@ FRESH_FIRST_ROW = 6          # 1-based: строка заголовка табл
 DAILY = [
     ("Каждый день", TITLE, "Посмотреть блок «Свежесть данных» выше.",
      "Нет красных строк, кроме «Воронка и аналитика (вручную)».",
-     "Красные цены, остатки или начисления: ночной запуск не отработал. Проверить VPN и последний лог в _logs."),
+     "Красные цены, остатки или начисления: ежедневный запуск не отработал. Проверить VPN и последний лог в _logs."),
     ("Каждый день", "План действий", "Разобрать задачи сверху вниз, красные первыми. В колонке G поставить статус.",
      "Нет задач со статусом «Новая».",
      "Один товар в двух строках решать как одно действие. Цены менять только после сверки с кабинетом Ozon."),
@@ -43,8 +43,10 @@ DAILY = [
      "Проверить фото, цену, название. Если данные старше 7 дней, сначала обновить аналитику."),
 ]
 WEEKLY = [
-    ("Понедельник", "Воронка", "Загрузить свежий отчёт «Аналитика» (xlsx) в «Пульте»: раздел «Чат», боковая панель.",
-     "В блоке свежести «Воронка» не старше 7 дней.", "Скачать отчёт за 30 дней в кабинете Ozon."),
+    ("Понедельник", "Воронка",
+     "1) Скачать в кабинете Ozon отчёт «Аналитика по товарам» за последние 30 дней (xlsx). 2) Загрузить файл в «Пульте»: раздел «Чат», боковая панель.",
+     "Строка «Воронка и аналитика» в блоке свежести стала зелёной (данные не старше 7 дней).",
+     "Строка осталась красной: файл не загрузился или в отчёте старый период. Проверьте даты отчёта и повторите загрузку."),
     ("Понедельник", "KPI", "Сравнить прогноз на конец месяца с планом.",
      "Отклонение понятно; первые дни месяца судить по прогнозу, а не по факту.", "Подправить план на листе «План»."),
     ("Понедельник", "Стратегии", "Посмотреть прогресс по четырём целям.", "Прогресс растёт неделя к неделе.",
@@ -93,12 +95,26 @@ def freshness_rows(items: list[dict]) -> list[list]:
     return rows
 
 
+def verdict(items: list[dict]) -> str:
+    bad = [it for it in items if it["status"] in (freshness.STALE, freshness.OLD)]
+    if not bad:
+        return "✅ Данные свежие. Переходите к ежедневным шагам."
+    manual = [it["name"] for it in bad if it["mode"] == "вручную"]
+    auto = [it["name"] for it in bad if it["mode"] != "вручную"]
+    parts = []
+    if manual:
+        parts.append("обновить вручную: " + "; ".join(manual) + " (как — в разделе «ЕЖЕНЕДЕЛЬНО»)")
+    if auto:
+        parts.append("не обновилось само: " + "; ".join(auto) + " — проверить ежедневный запуск")
+    return "▶ Требует внимания (%d): %s." % (len(bad), " | ".join(parts))
+
+
 def top_block(items: list[dict], now: datetime, last_ok: str) -> list[list]:
     rows = [
         _pad(["ЧЕК-ЛИСТ МЕНЕДЖЕРА"]),
         _pad(["Обновлено: %s · последний успешный запуск: %s" % (now.strftime("%d.%m.%Y %H:%M"), last_ok)]),
         _pad(["Идите сверху вниз. Отметьте галочку, когда шаг выполнен. Ссылки в колонке «Лист» открывают нужную вкладку."]),
-        _pad([]),
+        _pad([verdict(items)]),
         _pad(["СВЕЖЕСТЬ ДАННЫХ"]),
     ]
     rows += freshness_rows(items)          # первая строка этого блока - заголовок таблицы (строка 6)
@@ -147,11 +163,16 @@ def format_requests(sheet_id: int, n_top: int, sections: list[int], steps: list[
         return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1, "startColumnIndex": c0, "endColumnIndex": c1}
     reqs = [{"repeatCell": {"range": {"sheetId": sheet_id}, "cell": {"userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}},
                             "fields": "userEnteredFormat(wrapStrategy,verticalAlignment)"}}]
-    for i, w in enumerate([120, 190, 380, 280, 330, 70]):
+    for i, w in enumerate([210, 190, 380, 280, 330, 70]):
         reqs.append({"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": i, "endIndex": i + 1},
                                                    "properties": {"pixelSize": w}, "fields": "pixelSize"}})
     reqs.append({"repeatCell": {"range": rng(0, 1), "cell": {"userEnteredFormat": {"textFormat": {"bold": True, "fontSize": 16}}},
                                 "fields": "userEnteredFormat.textFormat"}})
+    for r in range(4):
+        reqs.append({"mergeCells": {"range": rng(r, r + 1), "mergeType": "MERGE_ALL"}})
+    reqs.append({"repeatCell": {"range": rng(3, 4), "cell": {"userEnteredFormat": {
+        "textFormat": {"bold": True}, "backgroundColor": _rgb(1.0, 0.95, 0.8)}},
+        "fields": "userEnteredFormat(textFormat,backgroundColor)"}})
     for r in (4, FRESH_FIRST_ROW - 1):        # «СВЕЖЕСТЬ ДАННЫХ» и заголовок таблицы
         reqs.append({"repeatCell": {"range": rng(r, r + 1), "cell": {"userEnteredFormat": {
             "textFormat": {"bold": True}, "backgroundColor": _rgb(0.9, 0.9, 0.9)}},
