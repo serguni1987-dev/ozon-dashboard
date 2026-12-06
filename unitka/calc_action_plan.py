@@ -5,6 +5,9 @@
 
 Цифры паспорта SKU берутся из unit_core (тот же расчёт, что в «Юнит-сводке» и Пульте):
 минимальная цена — «в ноль» с комиссией, логистикой и налогом; маржа — после расходов Ozon.
+
+Лист: строки одного товара идут подряд, товары с самой тяжёлой проблемой — выше; справа от скрытой
+колонки H добавлены «Остаток, шт.», «Продано за 14 дн.» и «Вид оценки»; в колонке G выпадающий список статусов.
 """
 import argparse
 from datetime import date, timedelta
@@ -12,8 +15,20 @@ from . import rules, unit_core
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
 SHEET_TITLE = "План действий"
-N_COLS = 8                      # A:G видит менеджер, H — служебный rule_id (скрыт)
+N_COLS = 11                     # A:G видит менеджер, H — служебный rule_id (скрыт), I:K — остаток, продажи, вид оценки
 DATA_START_ROW = 3              # индекс первой строки данных (после заголовка, шапки и пустой строки)
+STATUS_NEW = "🆕 Новая"
+STATUS_CHOICES = [STATUS_NEW, "🔧 В работе", "✅ Сделано", "🚫 Не актуально"]
+HEADER = ["Срочность", "Артикул", "SKU", "Проблема", "Что делать", "Эффект, ₽", "Статус", "rule_id",
+          "Остаток, шт.", "Продано за 14 дн.", "Вид оценки"]
+# Суммы разных видов складывать нельзя: у них разный смысл.
+KIND_LABEL = {
+    "negative_margin": "убыток за 30 дней",
+    "price_below_min": "ценовой разрыв на остатке, не убыток",
+    "out_of_stock": "упущенная выручка, оценка",
+    "dead_stock": "капитал в товаре, не убыток",
+}
+SEVERITY_BG = {1: (1.0, 0.89, 0.89), 2: (1.0, 0.97, 0.84), 3: (0.9, 0.97, 0.9)}
 
 # Старые строки листа (до колонки H): правило определяем по началу текста проблемы
 _LEGACY_PREFIX = (
@@ -142,18 +157,99 @@ def collect_sku_data(cur, tax=None, unit=None, today=None):
     return result
 
 
-def build_tasks(cur, tax=None, unit=None, thresholds=None, today=None):
-    """Паспорта SKU → правила → задачи, отсортированные по деньгам. Только читает БД."""
+def build_tasks_and_passports(cur, tax=None, unit=None, thresholds=None, today=None):
+    """Паспорта SKU → правила → (задачи по деньгам, паспорта по SKU). Только читает БД."""
     rules.set_thresholds(thresholds)
+    passports = collect_sku_data(cur, tax, unit, today)
     all_tasks = []
-    for sku_data in collect_sku_data(cur, tax, unit, today):
+    for sku_data in passports:
         all_tasks.extend(rules.evaluate_sku(sku_data))
     all_tasks.sort(key=lambda t: t.money_impact, reverse=True)
-    return all_tasks
+    return all_tasks, {str(p["sku"]): p for p in passports}
+
+
+def build_tasks(cur, tax=None, unit=None, thresholds=None, today=None):
+    """Паспорта SKU → правила → задачи, отсортированные по деньгам. Только читает БД."""
+    return build_tasks_and_passports(cur, tax, unit, thresholds, today)[0]
+
+
+def order_tasks(tasks):
+    """Порядок листа: товары с самой тяжёлой проблемой выше; строки одного товара подряд.
+
+    Внутри товара: срочность, затем сумма. Между товарами: худшая срочность, затем наибольшая сумма
+    среди задач этой срочности.
+    """
+    groups = {}
+    for t in tasks:
+        groups.setdefault(str(t.sku), []).append(t)
+
+    def group_key(item):
+        sku, items = item
+        worst = min(x.severity for x in items)
+        # сумма берётся только из самых тяжёлых задач товара: оценки разных видов не смешиваем
+        return (worst, -max(x.money_impact for x in items if x.severity == worst), sku)
+
+    out = []
+    for _, items in sorted(groups.items(), key=group_key):
+        out.extend(sorted(items, key=lambda x: (x.severity, -x.money_impact)))
+    return out
 
 
 def severity_label(severity: int) -> str:
     return "🔴 КРИТИЧНО" if severity == 1 else ("🟡 ВАЖНО" if severity == 2 else "🟢 ИНФО")
+
+
+def task_row(t, status, passport=None):
+    p = passport or {}
+    stock = p.get("stock")
+    sold = p.get("sold_14d")
+    return [
+        severity_label(t.severity), t.offer_id, t.sku, t.problem, t.action,
+        round(t.money_impact, 2), status, t.rule_id,
+        "" if stock is None else int(stock), "" if sold is None else int(sold),
+        KIND_LABEL.get(t.rule_id, "оценка"),
+    ]
+
+
+def data_format_requests(sheet_id, row_count, severities):
+    """Сброс старой раскраски/списков в зоне данных и новая раскраска по срочности + список статусов."""
+    def rng(r0, r1, c0=0, c1=N_COLS):
+        return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1,
+                "startColumnIndex": c0, "endColumnIndex": c1}
+
+    end = max(row_count, DATA_START_ROW + len(severities))
+    reqs = [
+        {"repeatCell": {"range": rng(DATA_START_ROW, end), "cell": {},
+                        "fields": "userEnteredFormat.backgroundColor"}},
+        {"setDataValidation": {"range": rng(DATA_START_ROW, end, 6, 7)}},
+    ]
+    for i, sev in enumerate(severities):
+        r, g, b = SEVERITY_BG.get(sev, SEVERITY_BG[3])
+        reqs.append({"repeatCell": {
+            "range": rng(DATA_START_ROW + i, DATA_START_ROW + i + 1),
+            "cell": {"userEnteredFormat": {"backgroundColor": {"red": r, "green": g, "blue": b}}},
+            "fields": "userEnteredFormat.backgroundColor"}})
+    if severities:
+        reqs.append({"setDataValidation": {
+            "range": rng(DATA_START_ROW, DATA_START_ROW + len(severities), 6, 7),
+            "rule": {"condition": {"type": "ONE_OF_LIST",
+                                   "values": [{"userEnteredValue": s} for s in STATUS_CHOICES]},
+                     "showCustomUi": True, "strict": False}}})
+    reqs.append({"updateSheetProperties": {
+        "properties": {"sheetId": sheet_id, "gridProperties": {"frozenRowCount": 2}},
+        "fields": "gridProperties.frozenRowCount"}})
+    reqs.append({"repeatCell": {"range": rng(DATA_START_ROW, end, 3, 5),
+                 "cell": {"userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}},
+                 "fields": "userEnteredFormat(wrapStrategy,verticalAlignment)"}})
+    reqs.append({"repeatCell": {"range": rng(DATA_START_ROW, end, 5, 6),
+                 "cell": {"userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": "#,##0"}}},
+                 "fields": "userEnteredFormat.numberFormat"}})
+    reqs.append({"mergeCells": {"range": rng(0, 1, 0, 7), "mergeType": "MERGE_ALL"}})
+    for col, width in ((1, 150), (8, 100), (9, 120), (10, 260)):
+        reqs.append({"updateDimensionProperties": {
+            "range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": col, "endIndex": col + 1},
+            "properties": {"pixelSize": width}, "fields": "pixelSize"}})
+    return reqs
 
 
 def main():
@@ -166,11 +262,14 @@ def main():
     cur = conn.cursor()
 
     if args.local:
-        all_tasks = build_tasks(cur)
+        all_tasks, passports = build_tasks_and_passports(cur)
         conn.close()
-        for t in all_tasks:
-            print(f"{severity_label(t.severity)} | {t.offer_id or t.sku} | {t.problem} | {t.action} | {t.money_impact:,.0f} ₽")
-        print(f"Найдено проблем: {len(all_tasks)}, сумма: {sum(t.money_impact for t in all_tasks):,.0f} ₽ (--local, лист не обновлялся)")
+        for t in order_tasks(all_tasks):
+            p = passports.get(str(t.sku), {})
+            print(f"{severity_label(t.severity)} | {t.offer_id or t.sku} | ост. {p.get('stock', '?')} | "
+                  f"{t.problem} | {t.action} | {t.money_impact:,.0f} ₽ ({KIND_LABEL.get(t.rule_id, 'оценка')})")
+        print(f"Найдено проблем: {len(all_tasks)}, сумма: {sum(t.money_impact for t in all_tasks):,.0f} ₽ "
+              f"(--local, лист не обновлялся; суммы разных видов не складываются)")
         return
 
     # Настройки с листа «НАСТРОЙКИ»: налог, целевая маржа, пороги правил
@@ -189,7 +288,8 @@ def main():
         unit, thresholds = None, None
 
     print("Сбор данных по SKU и проверка правил...")
-    all_tasks = build_tasks(cur, tax_settings(sh), unit, thresholds)
+    all_tasks, passports = build_tasks_and_passports(cur, tax_settings(sh), unit, thresholds)
+    all_tasks = order_tasks(all_tasks)
     conn.close()
 
     # Читаем старые статусы, чтобы не потерять их при перезаписи.
@@ -215,16 +315,13 @@ def main():
     now_str = date.today().strftime("%Y-%m-%d")
     rows = [
         [f"УМНЫЙ ПЛАН ДЕЙСТВИЙ — {now_str}"],
-        ["Срочность", "Артикул", "SKU", "Проблема", "Что делать", "Эффект, ₽", "Статус", "rule_id"],
+        HEADER,
         []
     ]
 
     for t in all_tasks:
-        status = existing_statuses.get(f"{t.rule_id}_{t.sku}") or "🆕 Новая"
-        rows.append([
-            severity_label(t.severity), t.offer_id, t.sku, t.problem, t.action,
-            round(t.money_impact, 2), status, t.rule_id
-        ])
+        status = existing_statuses.get(f"{t.rule_id}_{t.sku}") or STATUS_NEW
+        rows.append(task_row(t, status, passports.get(str(t.sku))))
 
     # Лист мог быть создан на 7 колонок и 200 строк — расширяем, иначе запись упадёт
     if ws.col_count < N_COLS or ws.row_count < len(rows):
@@ -238,16 +335,17 @@ def main():
         {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 7},
          "cell": {"userEnteredFormat": {"backgroundColor": {"red": 0.18, "green": 0.33, "blue": 0.59}, "horizontalAlignment": "CENTER", "textFormat": {"bold": True, "fontSize": 14, "foregroundColor": {"red": 1, "green": 1, "blue": 1}}}},
          "fields": "userEnteredFormat"}},
-        {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 7},
+        {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": N_COLS},
          "cell": {"userEnteredFormat": {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.9, "blue": 0.9}}},
          "fields": "userEnteredFormat"}},
         {"updateDimensionProperties": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 3, "endIndex": 5}, "properties": {"pixelSize": 300}, "fields": "pixelSize"}},
         {"updateDimensionProperties": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 7, "endIndex": 8}, "properties": {"hiddenByUser": True}, "fields": "hiddenByUser"}}
     ]
+    reqs += data_format_requests(ws.id, ws.row_count, [t.severity for t in all_tasks])
     sh.batch_update({"requests": reqs})
 
     print(f"УСПЕХ! Найдено проблем: {len(all_tasks)}")
-    print(f"Общий эффект: {sum(t.money_impact for t in all_tasks):,.0f} ₽")
+    print(f"Сумма оценок: {sum(t.money_impact for t in all_tasks):,.0f} ₽ (разные виды, не складывать)")
     print("Лист 'План действий' обновлен (статусы сохранены).")
 
 if __name__ == "__main__":
