@@ -121,7 +121,7 @@ def top_block(items: list[dict], now: datetime, last_ok: str) -> list[list]:
     return rows
 
 
-def checklist_rows(sheet_ids: dict) -> tuple[list[list], list[int], list[int]]:
+def checklist_rows(sheet_ids: dict, sep: str = ",") -> tuple[list[list], list[int], list[int]]:
     """Возвращает (строки, номера строк-разделов, номера строк-шагов), номера 0-based внутри блока."""
     rows, sections, steps = [], [], []
     for name, items in SECTIONS:
@@ -130,7 +130,7 @@ def checklist_rows(sheet_ids: dict) -> tuple[list[list], list[int], list[int]]:
         rows.append(_pad(["Когда", "Лист", "Что сделать", "Как понять, что всё в порядке", "Если не так", "Готово"]))
         for when, sheet, todo, ok, bad in items:
             gid = sheet_ids.get(sheet)
-            link = '=HYPERLINK("#gid=%d","%s")' % (gid, sheet) if gid is not None and sheet != TITLE else sheet
+            link = '=HYPERLINK("#gid=%d"%s"%s")' % (gid, sep, sheet) if gid is not None and sheet != TITLE else sheet
             steps.append(len(rows))
             rows.append([when, link, todo, ok, bad, False])
         rows.append(_pad([]))
@@ -161,7 +161,9 @@ def _rgb(r, g, b):
 def format_requests(sheet_id: int, n_top: int, sections: list[int], steps: list[int], offset: int) -> list[dict]:
     def rng(r0, r1, c0=0, c1=N_COLS):
         return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1, "startColumnIndex": c0, "endColumnIndex": c1}
-    reqs = [{"repeatCell": {"range": {"sheetId": sheet_id}, "cell": {"userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}},
+    reqs = [{"unmergeCells": {"range": {"sheetId": sheet_id}}},
+            {"updateCells": {"range": {"sheetId": sheet_id}, "fields": "userEnteredFormat,dataValidation"}},
+            {"repeatCell": {"range": {"sheetId": sheet_id}, "cell": {"userEnteredFormat": {"wrapStrategy": "WRAP", "verticalAlignment": "TOP"}},
                             "fields": "userEnteredFormat(wrapStrategy,verticalAlignment)"}}]
     for i, w in enumerate([210, 190, 380, 280, 330, 70]):
         reqs.append({"updateDimensionProperties": {"range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": i, "endIndex": i + 1},
@@ -181,14 +183,15 @@ def format_requests(sheet_id: int, n_top: int, sections: list[int], steps: list[
                                 "cell": {"userEnteredFormat": {"horizontalAlignment": "LEFT"}},
                                 "fields": "userEnteredFormat.horizontalAlignment"}})
     for s in sections:
+        reqs.append({"mergeCells": {"range": rng(offset + s, offset + s + 1), "mergeType": "MERGE_ALL"}})
         reqs.append({"repeatCell": {"range": rng(offset + s, offset + s + 1), "cell": {"userEnteredFormat": {
             "textFormat": {"bold": True, "foregroundColor": _rgb(1, 1, 1)}, "backgroundColor": _rgb(0.18, 0.33, 0.59)}},
             "fields": "userEnteredFormat(textFormat,backgroundColor)"}})
         reqs.append({"repeatCell": {"range": rng(offset + s + 1, offset + s + 2), "cell": {"userEnteredFormat": {
             "textFormat": {"bold": True}, "backgroundColor": _rgb(0.9, 0.9, 0.9)}},
             "fields": "userEnteredFormat(textFormat,backgroundColor)"}})
-    if steps:
-        reqs.append({"setDataValidation": {"range": rng(offset + steps[0], offset + steps[-1] + 1, 5, 6),
+    for st in steps:
+        reqs.append({"setDataValidation": {"range": rng(offset + st, offset + st + 1, 5, 6),
                                            "rule": {"condition": {"type": "BOOLEAN"}, "strict": True}}})
     reqs.append({"updateSheetProperties": {"properties": {"sheetId": sheet_id, "index": 0, "tabColorStyle": {"rgbColor": _rgb(1.0, 0.84, 0.0)}},
                                            "fields": "index,tabColorStyle"}})
@@ -242,7 +245,7 @@ def main() -> int:
         ws.clear()
     else:
         ws = sh.add_worksheet(title=TITLE, rows=120, cols=N_COLS, index=0)
-    rows, sections, steps = checklist_rows(ids)
+    rows, sections, steps = checklist_rows(ids, sep=";")
     body = top + [_pad([])] + rows
     offset = len(top) + 1
     if ws.row_count < len(body) + 5:
