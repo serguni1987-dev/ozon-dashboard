@@ -99,7 +99,7 @@ def verdict(items: list[dict]) -> str:
     bad = [it for it in items if it["status"] in (freshness.STALE, freshness.OLD)]
     if not bad:
         return "✅ Данные свежие. Переходите к ежедневным шагам."
-    manual = [it["name"] for it in bad if it["mode"] == "вручную"]
+    manual = [it["name"].replace(" (вручную)", "") for it in bad if it["mode"] == "вручную"]
     auto = [it["name"] for it in bad if it["mode"] != "вручную"]
     parts = []
     if manual:
@@ -177,6 +177,9 @@ def format_requests(sheet_id: int, n_top: int, sections: list[int], steps: list[
         reqs.append({"repeatCell": {"range": rng(r, r + 1), "cell": {"userEnteredFormat": {
             "textFormat": {"bold": True}, "backgroundColor": _rgb(0.9, 0.9, 0.9)}},
             "fields": "userEnteredFormat(textFormat,backgroundColor)"}})
+    reqs.append({"repeatCell": {"range": rng(FRESH_FIRST_ROW - 1, n_top, 0, 5),
+                                "cell": {"userEnteredFormat": {"horizontalAlignment": "LEFT"}},
+                                "fields": "userEnteredFormat.horizontalAlignment"}})
     for s in sections:
         reqs.append({"repeatCell": {"range": rng(offset + s, offset + s + 1), "cell": {"userEnteredFormat": {
             "textFormat": {"bold": True, "foregroundColor": _rgb(1, 1, 1)}, "backgroundColor": _rgb(0.18, 0.33, 0.59)}},
