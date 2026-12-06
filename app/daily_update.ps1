@@ -108,6 +108,11 @@ function Invoke-CmdRetry {
 
 try {
 Write-Host "=== СТАРТ ОБНОВЛЕНИЯ: $(Get-Date) ===" -ForegroundColor Cyan
+# === 0. СНИМОК БД ПЕРЕД ЗАПИСЯМИ (нет снимка - нет записей в БД) ===
+Write-Host "[0/14] Снимок БД перед записями..." -ForegroundColor Yellow
+if (-not (Invoke-PyRetry "unitka.backup_db" -PyArgs @("--prerun") -MaxAttempts 1)) {
+    throw "Снимок БД перед записями не создан - запуск остановлен."
+}
 
 # === ПРОВЕРКА VPN ===
 Write-Host "Проверка VPN..." -ForegroundColor Cyan

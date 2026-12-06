@@ -19,6 +19,9 @@ KEEP = 7
 DRIVE_ROOTS = ("\u041c\u043e\u0439 \u0434\u0438\u0441\u043a", "My Drive")
 OFFSITE_FOLDER = "ozon-backups"
 NAME_RE = re.compile(r"^ozon_\d{8}_\d{6}\.db$")
+PRERUN_DIR_NAME = "prerun"
+PRERUN_KEEP = 5
+PRERUN_RE = re.compile(r"^ozon_prerun_\d{8}_\d{6}\.db$")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -68,6 +71,33 @@ def check_db(path):
         raise RuntimeError("quick_check failed: %s" % result)
 
 
+def prune_prerun(directory, keep=PRERUN_KEEP):
+    names = sorted((f for f in os.listdir(directory) if PRERUN_RE.match(f)), reverse=True)
+    for old in names[keep:]:
+        os.remove(os.path.join(directory, old))
+        logger.info("Removed old prerun snapshot: %s", old)
+
+
+def prerun_snapshot(db_path=DB_PATH, backup_dir=BACKUP_DIR, keep=PRERUN_KEEP):
+    """Local snapshot BEFORE any writes. No off-laptop copy, no waiting. Raises on any problem."""
+    if not os.path.isfile(db_path) or os.path.getsize(db_path) == 0:
+        raise FileNotFoundError("DB missing or empty: %s" % db_path)
+    target_dir = os.path.join(backup_dir, PRERUN_DIR_NAME)
+    os.makedirs(target_dir, exist_ok=True)
+    name = "ozon_prerun_%s.db" % datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = os.path.join(target_dir, name)
+    shutil.copy2(db_path, path)
+    try:
+        check_db(path)
+    except Exception:
+        os.remove(path)
+        raise
+    size_mb = os.path.getsize(path) / (1024 * 1024)
+    logger.info("PRERUN|OK|%s (%.1f MB), quick_check ok", path, size_mb)
+    prune_prerun(target_dir, keep)
+    return path
+
+
 def backup(db_path=DB_PATH, backup_dir=BACKUP_DIR, discover=discover_candidates, wait_seconds=180, keep=KEEP):
     os.makedirs(backup_dir, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -99,5 +129,17 @@ def backup(db_path=DB_PATH, backup_dir=BACKUP_DIR, discover=discover_candidates,
     return 0
 
 
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if "--prerun" in argv:
+        try:
+            prerun_snapshot()
+        except Exception as exc:
+            logger.error("PRERUN|FAIL|%s", exc)
+            return 1
+        return 0
+    return backup()
+
+
 if __name__ == "__main__":
-    sys.exit(backup())
+    sys.exit(main())
