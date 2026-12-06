@@ -1,7 +1,6 @@
 import datetime
 import os
 import re
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -15,6 +14,7 @@ import pandas as pd
 import streamlit as st
 from google.oauth2.service_account import Credentials
 from unitka import checklist, config, freshness, today_view
+from unitka.readonly_db import open_readonly
 from unitka.ai_sql_safety import get_schema, read_query
 
 st.set_page_config(page_title="Пульт Ozon AI", layout="wide")
@@ -36,12 +36,6 @@ def revision():
     paths = [Path(config.DB_PATH), Path(str(config.DB_PATH) + "-wal")]
     return tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size)
                  if p.exists() else (str(p), 0, 0) for p in paths)
-
-
-def open_readonly():
-    conn = sqlite3.connect(Path(config.DB_PATH).resolve().as_uri() + "?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 def money(value):
