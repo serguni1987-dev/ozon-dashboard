@@ -84,6 +84,15 @@ def check_db() -> None:
         ok(f"база {config.DB_PATH.name}: все таблицы на месте")
 
 
+def _declared_total(data) -> object:
+    """Ozon replaces the legacy `total` with `total_items` (2026-12-07); accept both."""
+    for key in ("total_items", "total"):
+        value = data.get(key)
+        if value is not None:
+            return value
+    return "?"
+
+
 def check_ozon() -> None:
     if not (config.OZON_CLIENT_ID and config.OZON_API_KEY):
         return
@@ -91,7 +100,7 @@ def check_ozon() -> None:
         from .ozon_client import OzonClient
         data = OzonClient()._post("/v5/product/info/prices",
                                   {"cursor": "", "filter": {"visibility": "ALL"}, "limit": 1})
-        ok(f"Ozon API отвечает (товаров в кабинете: {data.get('total', '?')})")
+        ok(f"Ozon API отвечает (товаров в кабинете: {_declared_total(data)})")
     except Exception as exc:  # noqa: BLE001
         fail(f"Ozon API: {str(exc)[:200]}")
 
