@@ -43,20 +43,70 @@ def build_tasks(floors, sku_to_offer, real_prices, limit=0):
     return tasks[:limit] if limit else tasks
 
 
+def declared_total(data):
+    """Declared result count: total_items (new), else legacy total; None if absent."""
+    value = data.get("total_items")
+    if value is None:
+        value = data.get("total")
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Invalid price response: bad total_items")
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if not isinstance(value, int) or value < 0:
+        raise ValueError("Invalid price response: bad total_items")
+    return value
+
+
+def _read_chunk(client, chunk, max_pages=50):
+    """Read every page for one chunk; fail unless completeness is proven."""
+    limit = len(chunk)
+    cursor, expected, received, seen = "", None, [], set()
+    for _ in range(max_pages):
+        data = client._post("/v5/product/info/prices", {
+            "filter": {"offer_id": chunk}, "limit": limit, "cursor": cursor})
+        items = data.get("items")
+        if not isinstance(items, list):
+            raise ValueError("Invalid price response: items must be a list")
+        if len(items) > limit:
+            raise ValueError("Invalid price response: page exceeds limit")
+        total = declared_total(data)
+        if total is not None:
+            if expected is not None and total != expected:
+                raise ValueError("Invalid price response: total_items changed")
+            expected = total
+        nxt = data.get("cursor") or ""
+        if not isinstance(nxt, str):
+            raise ValueError("Invalid price response: bad cursor")
+        received.extend(items)
+        if expected is not None and len(received) > expected:
+            raise ValueError("Invalid price response: more items than declared")
+        done = not items or not nxt or (expected is not None and len(received) == expected)
+        if done:
+            if data.get("has_next") is True and not nxt:
+                raise ValueError("Incomplete price response: has_next without cursor")
+            if expected is None and not items and nxt:
+                raise ValueError("Incomplete price response: empty page with cursor")
+            if expected is not None and len(received) != expected:
+                raise ValueError("Incomplete price response: count mismatch")
+            if expected is None and len(items) == limit and not nxt:
+                raise ValueError("Incomplete price response: completion not proven")
+            return received
+        if nxt == cursor or nxt in seen:
+            raise ValueError("Incomplete price response: repeated cursor")
+        seen.add(nxt)
+        cursor = nxt
+    raise ValueError("Incomplete price response: page limit reached")
+
+
 def get_real_prices(client, offer_ids):
     """Read prices; errors abort the preview instead of using partial results."""
     prices = {}
     offers = list(dict.fromkeys(offer_ids))
     for offset in range(0, len(offers), 1000):
         chunk = offers[offset:offset + 1000]
-        data = client._post("/v5/product/info/prices", {
-            "filter": {"offer_id": chunk}, "limit": len(chunk), "cursor": ""})
-        items = data.get("items")
-        if not isinstance(items, list):
-            raise ValueError("Invalid price response: items must be a list")
-        if data.get("has_next") or data.get("cursor"):
-            raise ValueError("Incomplete price response: pagination needs review")
-        for item in items:
+        for item in _read_chunk(client, chunk):
             offer = item.get("offer_id")
             price = _positive((item.get("price") or {}).get("price"))
             if offer in chunk and price is not None:

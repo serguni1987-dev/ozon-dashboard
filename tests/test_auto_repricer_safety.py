@@ -68,7 +68,7 @@ class RepricerSafetyTests(unittest.TestCase):
         for response in ({}, {"items": [], "has_next": True}, {"items": [], "cursor": "next"}):
             with self.subTest(response=response), self.assertRaises(ValueError):
                 r.get_real_prices(Client(response), ["A"])
-        self.assertEqual(r.get_real_prices(Client({"items": [{"offer_id": "A", "price": {"price": "100"}}]}), ["A"]), {"A": 100})
+        self.assertEqual(r.get_real_prices(Client({"items": [{"offer_id": "A", "price": {"price": "100"}}], "total_items": 1}), ["A"]), {"A": 100})
 
     def test_no_write_api_calls_in_module(self):
         import inspect
