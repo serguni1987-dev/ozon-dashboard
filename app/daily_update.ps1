@@ -10,20 +10,27 @@ $OutputEncoding = [Console]::OutputEncoding
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONUTF8 = "1"
 
-# === LOCK FILE: защита от параллельного запуска (PID-based) ===
+# === LOCK FILE: защита от параллельного запуска (PID + время старта процесса) ===
+function Test-LockOwnerAlive {
+    param([string]$Path)
+    $line = Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ("$line".Trim() -notmatch '^\d+$') { return $false }
+    $proc = Get-Process -Id ([int]"$line".Trim()) -ErrorAction SilentlyContinue
+    if (-not $proc) { return $false }
+    $lockTime = (Get-Item -LiteralPath $Path).LastWriteTime
+    if (((Get-Date) - $lockTime) -gt [TimeSpan]::FromHours(12)) { return $false }
+    try { if ($proc.StartTime -gt $lockTime) { return $false } } catch { }
+    if ($proc.ProcessName -notmatch '^(powershell|pwsh)$') { return $false }
+    return $true
+}
 $lockPath = Join-Path $ProjectRoot "app\daily_update.lock"
-if (Test-Path $lockPath) {
-    $lockPid = (Get-Content $lockPath -ErrorAction SilentlyContinue | Select-Object -First 1)
-    $alive = $false
-    if ($lockPid -match '^\d+$') {
-        $alive = [bool](Get-Process -Id ([int]$lockPid) -ErrorAction SilentlyContinue)
-    }
-    if ($alive) {
-        Write-Host "daily_update.ps1 уже выполняется (PID $lockPid). Выход." -ForegroundColor Yellow
+if (Test-Path -LiteralPath $lockPath) {
+    if (Test-LockOwnerAlive $lockPath) {
+        Write-Host "daily_update.ps1 уже выполняется (lock: $lockPath). Выход." -ForegroundColor Yellow
         exit 1
     } else {
-        Write-Host "Устаревший lock (PID $lockPid не жив). Удаляю." -ForegroundColor Yellow
-        Remove-Item $lockPath -Force -ErrorAction SilentlyContinue
+        Write-Host "Устаревший lock. Удаляю." -ForegroundColor Yellow
+        Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
     }
 }
 $PID | Set-Content -LiteralPath $lockPath -Encoding UTF8
@@ -48,13 +55,19 @@ function Assert-Vpn {
         }
     }
 }
+# === УЧЁТ ШАГОВ: итог выводится в конце, даже если скрипт прервался ===
+$script:StepResults = [System.Collections.Generic.List[object]]::new()
+function Add-StepResult {
+    param([string]$Name, [string]$Status, [string]$Note = "")
+    [void]$script:StepResults.Add([pscustomobject]@{ Name = $Name; Status = $Status; Note = $Note })
+}
 function Invoke-PyRetry {
     param([string]$Module, [string[]]$PyArgs = @(), [int]$MaxAttempts = 3, [int]$DelaySeconds = 65)
     for ($i = 1; $i -le $MaxAttempts; $i++) {
         & py -m $Module @PyArgs 2>&1 | ForEach-Object { Write-Host $_ }
         $code = $LASTEXITCODE
         Write-Host "  [exit=$code] py -m $Module" -ForegroundColor DarkGray
-        if ($code -eq 0) { return $true }
+        if ($code -eq 0) { Add-StepResult "py -m $Module" "OK" "попытка $i"; return $true }
         if ($i -lt $MaxAttempts) {
             ipconfig /flushdns | Out-Null
             Write-Host "  [retry $i/$MaxAttempts] $Module — exit=$code, flushdns + пауза $DelaySeconds сек..." -ForegroundColor Yellow
@@ -63,16 +76,24 @@ function Invoke-PyRetry {
         }
     }
     Write-Host "  [FAIL] $Module после $MaxAttempts попыток" -ForegroundColor Red
+    Add-StepResult "py -m $Module" "FAIL" "код $code, попыток: $MaxAttempts"
     return $false
 }
- 
+
 function Invoke-CmdRetry {
     param([string]$Command, [string[]]$CmdArgs = @(), [int]$MaxAttempts = 3, [int]$DelaySeconds = 65)
+    $stepName = "$Command $($CmdArgs -join ' ')"
     for ($i = 1; $i -le $MaxAttempts; $i++) {
-        & $Command @CmdArgs 2>&1 | ForEach-Object { Write-Host $_ }
+        $lines = [System.Collections.Generic.List[string]]::new()
+        & $Command @CmdArgs 2>&1 | ForEach-Object { Write-Host $_; [void]$lines.Add("$_") }
         $code = $LASTEXITCODE
-        Write-Host "  [exit=$code] $Command $($CmdArgs -join ' ')" -ForegroundColor DarkGray
-        if ($code -eq 0) { return $true }
+        Write-Host "  [exit=$code] $stepName" -ForegroundColor DarkGray
+        if ($code -eq 0) { Add-StepResult $stepName "OK" "попытка $i"; return $true }
+        if ($lines | Where-Object { $_ -match 'Monthly report is empty' }) {
+            Write-Host "  Месячный отчёт Ozon ещё не опубликован — повторы не нужны." -ForegroundColor Yellow
+            Add-StepResult $stepName "WAIT" "месячный отчёт Ozon ещё не опубликован"
+            return $false
+        }
         if ($i -lt $MaxAttempts) {
             ipconfig /flushdns | Out-Null
             Write-Host "  [retry $i/$MaxAttempts] $Command — exit=$code, flushdns + пауза $DelaySeconds сек..." -ForegroundColor Yellow
@@ -80,19 +101,28 @@ function Invoke-CmdRetry {
             Assert-Vpn
         }
     }
-    Write-Host "  [FAIL] $Command $($CmdArgs -join ' ') после $MaxAttempts попыток" -ForegroundColor Red
+    Write-Host "  [FAIL] $stepName после $MaxAttempts попыток" -ForegroundColor Red
+    Add-StepResult $stepName "FAIL" "код $code, попыток: $MaxAttempts"
     return $false
 }
 
+try {
 Write-Host "=== СТАРТ ОБНОВЛЕНИЯ: $(Get-Date) ===" -ForegroundColor Cyan
 
 # === ПРОВЕРКА VPN ===
 Write-Host "Проверка VPN..." -ForegroundColor Cyan
+$vpnDeadline = (Get-Date).AddMinutes(10)
 $pingResult = Test-NetConnection -ComputerName oauth2.googleapis.com -Port 443 -WarningAction SilentlyContinue
+while (-not $pingResult.TcpTestSucceeded -and (Get-Date) -lt $vpnDeadline) {
+    Write-Host "  VPN пока недоступен, жду 30 сек (до 10 минут)..." -ForegroundColor Yellow
+    Start-Sleep -Seconds 30
+    $pingResult = Test-NetConnection -ComputerName oauth2.googleapis.com -Port 443 -WarningAction SilentlyContinue
+}
 if (-not $pingResult.TcpTestSucceeded) {
     Write-Host "VPN НЕ РАБОТАЕТ!" -ForegroundColor Red
     Write-Host "Включите VPN и перезапустите daily_update.ps1." -ForegroundColor Yellow
     Write-Host "Скрипт остановлен." -ForegroundColor Yellow
+    Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
     exit 1
 }
 Write-Host "VPN работает, продолжаем." -ForegroundColor Green
@@ -101,8 +131,8 @@ Write-Host "VPN работает, продолжаем." -ForegroundColor Green
 Write-Host "[0/14] Загрузка начислений, отправлений, цен и остатков из Ozon..." -ForegroundColor Yellow
 $FromDate = (Get-Date).AddDays(-7).ToString("yyyy-MM-dd")
 $ToDate = Get-Date -Format "yyyy-MM-dd"
-py -m unitka.load_realization_daily --from $FromDate --to $ToDate --force
-py -m unitka.load_postings --from $FromDate --to $ToDate
+[void](Invoke-PyRetry "unitka.load_realization_daily" @("--from", $FromDate, "--to", $ToDate, "--force") -MaxAttempts 1)
+[void](Invoke-PyRetry "unitka.load_postings" @("--from", $FromDate, "--to", $ToDate) -MaxAttempts 1)
 # Текущие цены и остатки нужны для «МИН. ЦЕНЫ» (Юнит-сводка, Юнит экономика, ПУЛЬТ).
 Set-Location (Join-Path $ProjectRoot "app")
 if (-not (Invoke-CmdRetry "py" @("fetch_current_prices.py") -MaxAttempts 1)) {
@@ -136,19 +166,19 @@ if (-not (Invoke-PyRetry "unitka.run_finance" @("--days","7"))) {
 
 # === 3. КОНТЕНТ-РЕЙТИНГИ ===
 Write-Host "[3/14] Загрузка контент-рейтингов..." -ForegroundColor Yellow
-py -m unitka.load_ratings
+[void](Invoke-PyRetry "unitka.load_ratings" -MaxAttempts 1)
 
 # === 4. СЕЗОННОСТЬ ===
 Write-Host "[4/14] Анализ сезонности..." -ForegroundColor Yellow
-py -m unitka.calc_seasonality
+[void](Invoke-PyRetry "unitka.calc_seasonality")
 
 # === 5. ПРОГНОЗ ===
 Write-Host "[5/14] Прогноз продаж..." -ForegroundColor Yellow
-py -m unitka.calc_forecast
+[void](Invoke-PyRetry "unitka.calc_forecast")
 
 # === 6. РЕКОМЕНДАЦИИ ПО ЗАКУПКАМ ===
 Write-Host "[6/14] Рекомендации по закупкам..." -ForegroundColor Yellow
-py -m unitka.calc_recommendations
+[void](Invoke-PyRetry "unitka.calc_recommendations")
 
 # === 7. АНАЛИТИКА + ПУЛЬТ ===
 Write-Host "[7/14] Аналитический пайплайн (воронка, ПУЛЬТ)..." -ForegroundColor Yellow
@@ -164,7 +194,7 @@ if (-not (Invoke-PyRetry "unitka.calc_change_log")) {
 
 # === 9. ЗАГРУЗКА ВОЗВРАТОВ ===
 Write-Host "[9/14] Загрузка возвратов..." -ForegroundColor Yellow
-py -m unitka.load_returns
+[void](Invoke-PyRetry "unitka.load_returns" -MaxAttempts 1)
 
 # === 10. АНАЛИЗ ВОЗВРАТОВ ===
 Write-Host "[10/14] Анализ возвратов..." -ForegroundColor Yellow
@@ -186,13 +216,13 @@ if (-not (Invoke-PyRetry "unitka.calc_strategy")) {
 
 # === 13. БЭКАП БД ===
 Write-Host "[13/14] Бэкап БД..." -ForegroundColor Yellow
-py -m unitka.backup_db
+[void](Invoke-PyRetry "unitka.backup_db" -MaxAttempts 1)
 
 # === 14. ФИНАЛЬНЫЙ ПУЛЬТ ===
 
 # === ГЕНЕРАЦИЯ УМНОГО ПЛАНА ДЕЙСТВИЙ ===
 Write-Host "[New] Генерация умного плана действий..." -ForegroundColor Yellow
-py -m unitka.calc_action_plan
+[void](Invoke-PyRetry "unitka.calc_action_plan")
 Write-Host "[14/14] Финальное обновление ПУЛЬТА..." -ForegroundColor Yellow
 if (-not (Invoke-PyRetry "unitka.calc_pulse")) {
     Write-Host "  unitka.calc_pulse пропущен после повторов." -ForegroundColor Red
@@ -201,10 +231,18 @@ if (-not (Invoke-PyRetry "unitka.calc_pulse")) {
 
 # === АВТОМАТИЧЕСКИЙ РЕПРАЙСИНГ (ПЛАВНЫЙ ШАГ) ===
 Write-Host "[New] Запуск динамического репрайсинга..." -ForegroundColor Yellow
-python -m unitka.update_min_prices
-python -m unitka.auto_repricer --limit 15
+[void](Invoke-CmdRetry "python" @("-m", "unitka.update_min_prices") -MaxAttempts 1)
+[void](Invoke-CmdRetry "python" @("-m", "unitka.auto_repricer", "--limit", "15") -MaxAttempts 1)
 Write-Host "=== ГОТОВО: $(Get-Date) ===" -ForegroundColor Green
-
-
-# === снятие lock ===
-Remove-Item $lockPath -Force -ErrorAction SilentlyContinue
+} finally {
+    Write-Host ""
+    Write-Host "=== ИТОГ ПО ШАГАМ ===" -ForegroundColor Cyan
+    foreach ($r in $script:StepResults) {
+        $color = switch ($r.Status) { "OK" { "Green" } "WAIT" { "Yellow" } default { "Red" } }
+        Write-Host ("  [{0}] {1} - {2}" -f $r.Status, $r.Name, $r.Note) -ForegroundColor $color
+    }
+    $script:FailedCount = @($script:StepResults | Where-Object { $_.Status -eq "FAIL" }).Count
+    Write-Host ("Шагов: {0}, с ошибкой: {1}" -f $script:StepResults.Count, $script:FailedCount) -ForegroundColor Cyan
+    Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+}
+if ($script:FailedCount -gt 0) { exit 3 } else { exit 0 }

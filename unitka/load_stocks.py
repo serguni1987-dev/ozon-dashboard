@@ -24,11 +24,13 @@ def load_stocks():
     """)
     
     today = datetime.now().strftime('%Y-%m-%d')
-    last_id = ""
+    cursor = ""
+    seen_cursors = set()
     total_items = 0
+    api_total = None
     
     while True:
-        payload = {"filter": {"visibility": "ALL"}, "last_id": last_id, "limit": 1000}
+        payload = {"filter": {"visibility": "ALL"}, "cursor": cursor, "limit": 1000}
         resp = client._post('/v4/product/info/stocks', payload)
         if not resp:
             break
@@ -70,10 +72,14 @@ def load_stocks():
             """, (today, sku, agg[0], agg[1], agg[2], agg[3]))
             total_items += 1
             
-        last_id = resp.get('last_id', '')
-        if not last_id:
+        if resp.get('total_items') is not None:
+            api_total = resp.get('total_items')
+        cursor = resp.get('cursor', '')
+        if not cursor or cursor in seen_cursors:
             break
+        seen_cursors.add(cursor)
             
+    logger.info('stocks: API total_items=%s, SKU rows=%s', api_total, total_items)
     conn.commit()
     conn.close()
     print(f"--> Загружено остатков по {total_items} SKU на {today}")

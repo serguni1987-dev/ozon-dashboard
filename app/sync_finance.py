@@ -17,6 +17,12 @@ import sqlite3
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 
+# Скрипт запускается из папки app, пакет unitka лежит в корне проекта.
+from pathlib import Path
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
 load_dotenv()
 
 H = {
