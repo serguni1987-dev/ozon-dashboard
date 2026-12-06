@@ -176,6 +176,7 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
         s["cost_unit"] = cost.get(sku, 0.0)
         s["cogs"] = s["units"] * s["cost_unit"]
         s["stock"] = stock.get(sku, 0)
+        s["cost_missing"] = s["cost_unit"] <= 0 and (s["units"] != 0 or s["income"] != 0)
         if sku in offers:
             s["offer_id"] = s["offer_id"] or offers[sku][0]
             s["name"] = s["name"] or offers[sku][1]
@@ -197,8 +198,11 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
     t["margin_pct"] = t["gross_profit"] / inc * 100 if inc > 0 else 0.0
     t["closed_months"], t["cogs_estimated"] = closed, pnl["cogs_estimated"]
 
+    positive_income = sum(max(s["income"], 0.0) for s in skus.values())
+    t["cost_missing_skus"] = sum(1 for s in skus.values() if s["cost_missing"])
+    t["cost_missing_income"] = sum(s["income"] for s in skus.values() if s["cost_missing"])
     for s in skus.values():
-        s["overhead"] = t["overhead"] * s["income"] / inc if inc > 0 else 0.0
+        s["overhead"] = t["overhead"] * max(s["income"], 0.0) / positive_income if positive_income > 0 else 0.0
         s["direct_profit"] = s["income"] - s["commission"] - s["svc_fixed"] - s["svc_pct"] - s["cogs"]
         s["profit"] = s["direct_profit"] - s["overhead"]
         s["margin_pct"] = s["profit"] / s["income"] * 100 if s["income"] > 0 else 0.0

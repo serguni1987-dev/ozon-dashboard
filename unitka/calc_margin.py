@@ -22,9 +22,11 @@ SETTINGS_SHEET = config.SETTINGS_SHEET
 DEFAULT_TAX_RATE = 5.0   # запасное значение; рабочее — НАСТРОЙКИ!B1 через finance_core.tax_settings
 MIN_TAX_PCT = 1.0        # минимальный налог УСН «доходы − расходы», % от доходов
 
+COST_MISSING_NOTE = "нет себестоимости: маржа и прибыль завышены"
+
 SERVICE_GROUPS = {
     "logistics": {16, 17, 28, 29, 30, 32, 38, 39, 42, 43, 44, 45, 59, 73, 98, 12},
-    "agents":    {1, 74, 79, 45, 63, 66, 68, 122, 123},
+    "agents":    {1, 74, 79, 63, 66, 68, 122, 123},
     "fbo":       {21, 46, 71, 76, 84, 85, 86, 97, 108, 109, 111, 131, 132},
     "marketing": {3, 4, 5, 19, 22, 23, 31, 33, 41, 47, 48, 49, 50, 54, 55, 61, 70, 80, 87, 95, 96, 116, 130},
 }
@@ -40,8 +42,8 @@ HEADER = [
     "Комиссия МП, руб.", "Комиссия МП на ед., руб.",
     "Логистика МП, руб.", "Логистика МП на ед., руб.",
     "Прочие расходы МП, руб.", "Прочие расходы МП на ед., руб.",
-    "Реклама, руб.", "Реклама на ед., руб.",
-    "ДРР %",
+    "Бренд-комиссия, рассрочка, баллы, руб.", "Бренд-комиссия, рассрочка, баллы на ед., руб.",
+    "ДРР % (н/д: реклама не загружена)",
     "Всего расходов на МП, руб.", "Всего расходов на МП на ед., руб.",
     "К выплате, руб.", "К выплате на ед., руб.",
     "Маржа, руб.", "Маржа на ед., руб.", "Маржа в %",
@@ -55,6 +57,7 @@ HEADER = [
     # --- добавлено 2026-11-10: точка безубыточности по цене (unit_core) ---
     "Мин. цена (в ноль), руб.", "Мин. цена с рекламой и общими расходами, руб.",
     "Текущая цена, руб.", "Запас до мин. цены, %",
+    "Контроль данных",
 ]
 
 
@@ -314,7 +317,9 @@ def load_period(con, start, end, stocks):
         # Выкупы = проданные штуки из начислений (нетто). Отправление, доставленное в периоде,
         # но начисленное в другом месяце, сюда не попадает — иначе была бы себестоимость без выручки.
         s["purchased"] = s.get("sold_net", 0)
-        s["cogs"] = (_f(row[0]) if row and row[0] else 0.0) * s["purchased"]
+        unit_cost = _f(row[0]) if row and row[0] else 0.0
+        s["cogs"] = unit_cost * s["purchased"]
+        s["cost_missing"] = unit_cost <= 0 and s["purchased"] != 0
 
         p = con.execute(
             "SELECT category_l1, name, offer_id FROM products WHERE sku = ? LIMIT 1",
@@ -462,6 +467,9 @@ def build(start, end, tax_rate, tax=None, unit=None):
                 s["profit_pct"] = s["profit"] / s["revenue"] * 100.0
             print(f"[OK] Общие расходы Ozon {unallocated:,.0f} ₽ распределены по выручке (колонка «Доп. расходы»)")
 
+    missing_cost = [s for s in items if s.get("cost_missing")]
+    if missing_cost:
+        print(f"[!] Нет себестоимости у {len(missing_cost)} SKU с продажами: маржа и прибыль по ним завышены")
     items.sort(key=lambda x: x["profit"], reverse=True)
 
     rows = [HEADER]
@@ -480,7 +488,7 @@ def build(start, end, tax_rate, tax=None, unit=None):
             round(s["logistics"], 2), round(s["logistics_u"], 2),
             round(s["other_mp"], 2), round(s["other_mp_u"], 2),
             round(s["marketing"], 2), round(s["marketing_u"], 2),
-            round(s["drr_pct"], 2),
+            "н/д",
             round(s["total_mp"], 2), round(s["total_mp_u"], 2),
             round(s["payout"], 2), round(s["payout_u"], 2),
             round(s["margin"], 2), round(s["margin_u"], 2), round(s["margin_pct"], 2),
@@ -495,6 +503,7 @@ def build(start, end, tax_rate, tax=None, unit=None):
             round(s["min_full"], 2) if s["min_full"] else "",
             round(s["cur_price"], 2) if s["cur_price"] else "",
             round(s["headroom"], 2) if s["headroom"] is not None else "",
+            COST_MISSING_NOTE if s.get("cost_missing") else "",
         ])
     return rows
 
@@ -519,7 +528,7 @@ def apply_format(ws, n_rows):
     NAVY = {"red": 0.10, "green": 0.18, "blue": 0.35}
 
     reqs.append({"repeatCell": {
-        "range": grid("A1:AZ1"),
+        "range": grid("A1:BA1"),
         "cell": {"userEnteredFormat": {
             "backgroundColor": GREY,
             "textFormat": {"foregroundColor": NAVY, "bold": True, "fontSize": 10},

@@ -56,14 +56,15 @@ def build_period(conn, cur, offer_map, date_from, date_to):
             "offer_id": s.get("offer_id") or offer_map.get(str(sku), ""),
             "sku": sku, "revenue": revenue, "cogs": cogs, "exp": exp,
             "profit": profit, "min_price": None,
-            "status": "Убыточный" if profit < 0 else ("Прибыльный" if profit > 0 else "Ноль"),
+            "status": "Нет себестоимости" if s.get("cost_missing") else ("Убыточный" if profit < 0 else ("Прибыльный" if profit > 0 else "Ноль")),
             "margin": profit / revenue * 100 if revenue > 0 else None,
         })
         for key, value in (("revenue", revenue), ("cogs", cogs), ("exp", exp), ("profit", profit)):
             totals[key] += value
     items.sort(key=lambda item: item["profit"])
     return {"items": items, "totals": totals,
-            "cogs_estimated": eco.get("totals", {}).get("cogs_estimated")}
+            "cogs_estimated": eco.get("totals", {}).get("cogs_estimated"),
+            "cost_missing_skus": eco.get("totals", {}).get("cost_missing_skus", 0)}
 
 
 def build():
@@ -96,11 +97,13 @@ def _source_dates(cur):
 
 def _quality_note(block):
     estimated = block.get("cogs_estimated")
+    missing = block.get("cost_missing_skus") or 0
+    prefix = (f"Нет себестоимости у {missing} SKU с продажами или возвратами; прибыль по ним не подтверждена. " if missing else "")
     if estimated is True:
-        return "Себестоимость включает оценку незакрытого периода."
+        return prefix + "Себестоимость включает оценку незакрытого периода."
     if estimated is False:
-        return "Ядро не помечает себестоимость как оценочную; это не подтверждает полноту данных."
-    return "Признак оценки себестоимости недоступен."
+        return prefix + "Ядро не помечает себестоимость как оценочную; это не подтверждает полноту данных."
+    return prefix + "Признак оценки себестоимости недоступен."
 
 
 def _display_margin(value):
