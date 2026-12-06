@@ -31,7 +31,9 @@ def load_action_plan(sheet_id, credentials_path):
         credentials_path,
         scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
     )
-    rows = gspread.authorize(creds).open_by_key(sheet_id).worksheet(
+    client = gspread.authorize(creds)
+    client.set_timeout((10, 60))
+    rows = client.open_by_key(sheet_id).worksheet(
         "План действий").get_all_values()
     plan = []
     for row in rows[2:]:

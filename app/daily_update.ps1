@@ -1,5 +1,6 @@
 ﻿# Переход в рабочую папку: проект = папка на уровень выше этого файла (app\daily_update.ps1).
 # Раньше путь был зашит (C:\Users\sergu\Desktop\проект) — скрипт не работал из другой папки.
+param([switch]$SkipRepricer)
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -Path $ProjectRoot
 
@@ -235,9 +236,13 @@ if (-not (Invoke-PyRetry "unitka.calc_pulse")) {
 
 
 # === АВТОМАТИЧЕСКИЙ РЕПРАЙСИНГ (ПЛАВНЫЙ ШАГ) ===
-Write-Host "[New] Запуск динамического репрайсинга..." -ForegroundColor Yellow
-[void](Invoke-CmdRetry "python" @("-m", "unitka.update_min_prices") -MaxAttempts 1)
-[void](Invoke-CmdRetry "python" @("-m", "unitka.auto_repricer", "--limit", "15") -MaxAttempts 1)
+if ($SkipRepricer) {
+    Write-Host "[New] Репрайсинг пропущен (-SkipRepricer)." -ForegroundColor Yellow
+} else {
+    Write-Host "[New] Запуск динамического репрайсинга..." -ForegroundColor Yellow
+    [void](Invoke-CmdRetry "python" @("-m", "unitka.update_min_prices") -MaxAttempts 1)
+    [void](Invoke-CmdRetry "python" @("-m", "unitka.auto_repricer", "--limit", "15") -MaxAttempts 1)
+}
 Write-Host "=== ГОТОВО: $(Get-Date) ===" -ForegroundColor Green
 } finally {
     Write-Host ""
@@ -249,5 +254,10 @@ Write-Host "=== ГОТОВО: $(Get-Date) ===" -ForegroundColor Green
     $script:FailedCount = @($script:StepResults | Where-Object { $_.Status -eq "FAIL" }).Count
     Write-Host ("Шагов: {0}, с ошибкой: {1}" -f $script:StepResults.Count, $script:FailedCount) -ForegroundColor Cyan
     Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+}
+if ($script:FailedCount -eq 0) {
+    $okDir = Join-Path $ProjectRoot "_logs"
+    New-Item -ItemType Directory -Force -Path $okDir | Out-Null
+    (Get-Date).ToString("s") | Set-Content -LiteralPath (Join-Path $okDir "last_update_ok.txt") -Encoding UTF8
 }
 if ($script:FailedCount -gt 0) { exit 3 } else { exit 0 }

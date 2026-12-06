@@ -11,7 +11,7 @@ if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Forc
 $ts  = Get-Date -Format yyyyMMdd_HHmmss
 $log = Join-Path $logDir "daily_update_$ts.log"
 
-& (Join-Path $PSScriptRoot "daily_update.ps1") *>&1 |
+& (Join-Path $PSScriptRoot "daily_update.ps1") -SkipRepricer *>&1 |
     Tee-Object -FilePath $log
 
 exit $LASTEXITCODE
