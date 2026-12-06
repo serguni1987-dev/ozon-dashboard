@@ -91,7 +91,12 @@ def _print_local(data):
     print(f"К УПЛАТЕ                      {data['tax_to_pay']:>14,.2f}")
 
 
-def main():
+def main(as_of=None):
+    if as_of is not None:
+        from .as_of_context import resolve_as_of
+        if resolve_as_of(as_of)['historical']:
+            from .as_of_views import taxes_preview
+            return taxes_preview(connect, as_of)
     import sys
     year = 2026
     if "--local" in sys.argv:

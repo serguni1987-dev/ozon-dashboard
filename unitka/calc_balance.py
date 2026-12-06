@@ -29,7 +29,12 @@ def build(tax_paid, settings=None):
     label = f"УСН Д−Р {tax_data['rate_pct']:.0f}%, минимум 1%" if tax_data['regime'] == 'Д-Р' else f"УСН доходы {tax_data['rate_pct']:.0f}% минус взносы"
     return inventory, receivables, tax_to_pay, label
 
-def main():
+def main(as_of=None):
+    if as_of is not None:
+        from .as_of_context import resolve_as_of
+        if resolve_as_of(as_of)['historical']:
+            from .as_of_views import balance_preview
+            return balance_preview(connect, as_of)
     creds = Credentials.from_service_account_file(CRED, scopes=SCOPES)
     client = gspread.authorize(creds)
     sh = client.open_by_key(SHEET_ID)

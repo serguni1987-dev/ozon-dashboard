@@ -17,7 +17,12 @@ def get_manual_inputs(sh):
     m = settings.manual_inputs(sh)
     return m["cash"], m["ap"]
 
-def main():
+def main(as_of=None):
+    if as_of is not None:
+        from .as_of_context import resolve_as_of
+        if resolve_as_of(as_of)['historical']:
+            from .as_of_views import dashboard_preview
+            return dashboard_preview(connect, as_of)
     creds = Credentials.from_service_account_file(CRED, scopes=SCOPES)
     client = gspread.authorize(creds)
     sh = client.open_by_key(SHEET_ID)

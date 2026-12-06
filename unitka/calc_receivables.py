@@ -11,36 +11,62 @@ from .config import SHEET_ID  # ID таблицы: app\.env → PULT_SHEET_ID
 HEADER = ['Дата', 'Тип', 'Операция', 'Сумма', 'Номер отправления', 'SKU']
 
 def build(date_from, date_to):
+    """Inclusive date window; expose the selected balance's actual provenance."""
+    from datetime import date, datetime
+
+    def parse_day(value):
+        if not isinstance(value, str):
+            raise ValueError("Expected an ISO date string YYYY-MM-DD")
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() != value:
+            raise ValueError("Expected a canonical ISO date YYYY-MM-DD")
+        return parsed
+
+    first, last = parse_day(date_from), parse_day(date_to)
+    if first > last:
+        raise ValueError("date_from is after date_to")
+
     conn = connect()
-    cur = conn.cursor()
-    
-    # 1. Дебиторка = последний end_balance из balance_periods
-    cur.execute("SELECT end_balance, period_end FROM balance_periods WHERE period_end <= ? ORDER BY period_end DESC LIMIT 1", (date_to,))
-    row = cur.fetchone()
-    if row:
-        total_accrued = row[0]
-        actual_period = row[1]
-    else:
-        total_accrued = 0
-        actual_period = "нет данных"
+    try:
+        cur = conn.cursor()
+        cur.execute("PRAGMA table_info(balance_periods)")
+        columns = {row[1] for row in cur.fetchall()}
+        fetched_sql = "fetched_at" if "fetched_at" in columns else "NULL"
+        cur.execute(
+            "SELECT end_balance, period_end, " + fetched_sql +
+            " FROM balance_periods WHERE period_end <= ? AND end_balance IS NOT NULL "
+            "ORDER BY period_end DESC, period_begin DESC LIMIT 1", (date_to,))
+        row = cur.fetchone()
+        available = row is not None
+        total_accrued = row[0] if available else 0
+        actual_period = row[1] if available else "нет данных"
+        fetched_at = row[2] if available else None
+        fetched_day = None
+        if isinstance(fetched_at, str) and fetched_at:
+            try:
+                fetched_day = datetime.fromisoformat(fetched_at.replace("Z", "+00:00")).date()
+            except ValueError:
+                pass
+        period_day = parse_day(actual_period) if available else None
 
-    # 2. Выплачено = сумма всех выплат в finance_payouts
-    cur.execute("SELECT COALESCE(SUM(amount), 0) FROM finance_payouts WHERE date <= ?", (date_to,))
-    paid = cur.fetchone()[0]
-    
-    # Дебиторка — это и есть end_balance (Ozon уже вычел все выплаты)
-    receivables = total_accrued
-
-    # 3. Транзакции (начисления) за период
-    cur.execute("SELECT date, type, operation_type, amount, posting_number, sku FROM finance_transactions WHERE date >= ? AND date <= ? ORDER BY date, operation_id", (date_from, date_to))
-    trans_rows = cur.fetchall()
-
-    # 4. Выплаты за период
-    cur.execute("SELECT date, amount, period_from, period_to, status FROM finance_payouts WHERE date >= ? AND date <= ? ORDER BY date", (date_from, date_to))
-    payout_rows = cur.fetchall()
-    
-    conn.close()
-    return {'accrued': total_accrued, 'paid': paid, 'receivables': receivables, 'actual_period': actual_period}, trans_rows, payout_rows
+        cur.execute("SELECT COALESCE(SUM(amount), 0) FROM finance_payouts WHERE date <= ?", (date_to,))
+        paid = cur.fetchone()[0]
+        cur.execute("SELECT date, type, operation_type, amount, posting_number, sku FROM finance_transactions WHERE date >= ? AND date <= ? ORDER BY date, operation_id", (date_from, date_to))
+        trans_rows = cur.fetchall()
+        cur.execute("SELECT date, amount, period_from, period_to, status FROM finance_payouts WHERE date >= ? AND date <= ? ORDER BY date", (date_from, date_to))
+        payout_rows = cur.fetchall()
+        summary = {
+            'accrued': total_accrued, 'paid': paid,
+            'receivables': total_accrued, 'actual_period': actual_period,
+            'balance_fetched_at': fetched_at, 'requested_as_of': date_to,
+            'balance_available': available,
+            'balance_period_matches_requested': bool(available and period_day == last),
+            'balance_fetched_before_period_end': (
+                fetched_day < period_day if fetched_day is not None and period_day is not None else None),
+        }
+        return summary, trans_rows, payout_rows
+    finally:
+        conn.close()
 
 def main(date_from, date_to, local=False):
     summary, trans, payouts = build(date_from, date_to)

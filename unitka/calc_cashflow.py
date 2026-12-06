@@ -23,19 +23,33 @@ def get_start_balance(sh):
     return None
 
 
-def get_ozon_inflows(year):
-    """Берет выплаты Ozon по месяцам из БД."""
+def get_ozon_inflows(year, as_of=None):
+    """Берет выплаты Ozon по месяцам из БД; необязательный as_of включает выплаты по эту дату."""
+    cutoff = None
+    if as_of is not None:
+        from datetime import date as _date
+        if not isinstance(as_of, str):
+            raise ValueError("as_of must be an ISO date string YYYY-MM-DD")
+        parsed = _date.fromisoformat(as_of)
+        if parsed.isoformat() != as_of:
+            raise ValueError("as_of must be a canonical ISO date YYYY-MM-DD")
+        cutoff = as_of
     conn = connect()
-    cur = conn.cursor()
-    cur.execute("""
+    try:
+        cur = conn.cursor()
+        sql = """
         SELECT strftime('%m', date) AS m, SUM(amount)
         FROM finance_payouts
-        WHERE date LIKE ?
-        GROUP BY m
-    """, (f"{year}-%",))
-    inflows = {int(row[0]): row[1] for row in cur.fetchall()}
-    conn.close()
-    return inflows
+        WHERE date LIKE ?"""
+        params = [f"{year}-%"]
+        if cutoff is not None:
+            sql += " AND substr(date, 1, 10) <= ?"
+            params.append(cutoff)
+        sql += " GROUP BY m"
+        cur.execute(sql, tuple(params))
+        return {int(row[0]): row[1] for row in cur.fetchall()}
+    finally:
+        conn.close()
 
 def get_manual_outflows(sh):
     """Расходы по месяцам: блок «РАСХОДЫ ПО МЕСЯЦАМ» листа НАСТРОЙКИ, иначе старый лист «ДДС Ввод»."""
@@ -58,13 +72,18 @@ def get_manual_outflows(sh):
     return outflows
 
 
-def main():
+def main(as_of=None):
     year = 2026
     creds = Credentials.from_service_account_file(CRED, scopes=SCOPES)
     client = gspread.authorize(creds)
     sh = client.open_by_key(SHEET_ID)
     
     start_balance = get_start_balance(sh)
+    if as_of is not None:
+        from .as_of_context import resolve_as_of
+        if resolve_as_of(as_of)['historical']:
+            from .as_of_views import cashflow_preview
+            return cashflow_preview(sh, as_of, start_balance, get_ozon_inflows, get_manual_outflows)
     inflows = get_ozon_inflows(year)
     outflows = get_manual_outflows(sh)
     

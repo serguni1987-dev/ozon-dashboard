@@ -13,7 +13,7 @@ calc_working_capital, calc_plan_fact) считали «прибыль» как
     p = ozon_pnl(cur, "2026-01-01", "2027-01-01")
     p["income"]          валовые доходы (цена + баллы + партнёры), как в ЛК Ozon
     p["commission"]      вознаграждение Ozon (из accruals.sale_commission)
-    p["services"]        прочие удержания (логистика, реклама, эквайринг …)
+    p["services"]        прочие удержания и корректировки нетто (расход +, компенсация −)
     p["ozon_total"]      всё, что оставил себе Ozon = income − net_from_ozon
     p["net_from_ozon"]   что реально причитается продавцу (начислено − удержано)
     p["cogs"]            себестоимость проданного С УЧЁТОМ возвратов
@@ -87,16 +87,16 @@ def ozon_pnl(cur, date_from: str, date_to: str) -> dict:
     # Partial months read every product from raw_json; closed reports remain authoritative.
     income, commission = _income_commission(cur, date_from, date_to)
 
-    services = abs(_one(cur, """
-        SELECT COALESCE(SUM(amount), 0) FROM finance_transactions
-        WHERE type = 'deduction' AND date >= ? AND date < ?""", rng))
-
     # Что реально причитается продавцу: начисления уже за вычетом комиссии, минус удержания.
     net_from_ozon = _one(cur, """
         SELECT COALESCE(SUM(amount), 0) FROM finance_transactions
         WHERE date >= ? AND date < ?""", rng)
 
     ozon_total = income - net_from_ozon  # комиссия + услуги + корректировки по возвратам
+    # Net other charges and adjustments, not all negative operations.
+    # Positive means expense; compensation can make this value negative.
+    # This is a residual definition, not independent detail reconciliation.
+    services = ozon_total - commission
 
     # Себестоимость с учётом возвратов: по месячным отчётам о реализации (закрытые месяцы),
     # по начислениям accruals — для месяцев, которых ещё нет в monthly_realization_rows.
@@ -159,23 +159,41 @@ def month_range(year: int, month: int) -> tuple[str, str]:
     return f"{year}-{month:02d}-01", f"{ny}-{nm:02d}-01"
 
 
-def receivables(cur) -> float:
-    """Дебиторка Ozon. Приоритет — фактический баланс из balance_periods
-    (цифра самого Ozon), иначе — расчёт начислено − выплачено."""
+def receivables(cur, as_of=None):
+    """Дебиторка Ozon. Без as_of — последний известный баланс; с as_of — на дату включительно.
+    Приоритет — фактический баланс из balance_periods, иначе — начислено минус выплачено."""
+    cutoff = None
+    if as_of is not None:
+        if not isinstance(as_of, str):
+            raise ValueError("as_of must be an ISO date string YYYY-MM-DD")
+        parsed = date.fromisoformat(as_of)
+        if parsed.isoformat() != as_of:
+            raise ValueError("as_of must be a canonical ISO date YYYY-MM-DD")
+        cutoff = as_of
     try:
-        cur.execute("SELECT end_balance FROM balance_periods WHERE end_balance IS NOT NULL ORDER BY period_end DESC LIMIT 1")
+        if cutoff is None:
+            cur.execute("SELECT end_balance FROM balance_periods WHERE end_balance IS NOT NULL ORDER BY period_end DESC LIMIT 1")
+        else:
+            cur.execute("SELECT end_balance FROM balance_periods WHERE end_balance IS NOT NULL AND period_end <= ? ORDER BY period_end DESC LIMIT 1", (cutoff,))
         row = cur.fetchone()
         if row and row[0] is not None:
             return float(row[0])
     except Exception as exc:  # noqa: BLE001
         log.debug("balance_periods недоступна: %s", exc)
-    acc = _one(cur, "SELECT COALESCE(SUM(amount), 0) FROM finance_transactions", ())
-    pay = _one(cur, "SELECT COALESCE(SUM(amount), 0) FROM finance_payouts", ())
+    if cutoff is None:
+        acc = _one(cur, "SELECT COALESCE(SUM(amount), 0) FROM finance_transactions", ())
+        pay = _one(cur, "SELECT COALESCE(SUM(amount), 0) FROM finance_payouts", ())
+    else:
+        acc = _one(cur, "SELECT COALESCE(SUM(amount), 0) FROM finance_transactions WHERE substr(date, 1, 10) <= ?", (cutoff,))
+        pay = _one(cur, "SELECT COALESCE(SUM(amount), 0) FROM finance_payouts WHERE substr(date, 1, 10) <= ?", (cutoff,))
     return acc - pay
 
 
-def inventory_value(cur) -> float:
+def inventory_value(cur, as_of=None) -> float | None:
     """Остатки × последняя себестоимость — одна формула для Баланса, Пульта и Оборотного капитала."""
+    if as_of is not None:
+        from .stock_dates import stock_as_of
+        return stock_as_of(cur, as_of)["value"]
     cur.execute("SELECT MAX(date) FROM stock_daily")
     row = cur.fetchone()
     if not row or not row[0]:

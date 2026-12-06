@@ -75,7 +75,12 @@ def build(sh):
         'roi': roi, 'turnover': turnover
     }
 
-def main():
+def main(as_of=None):
+    if as_of is not None:
+        from .as_of_context import resolve_as_of
+        if resolve_as_of(as_of)['historical']:
+            from .as_of_views import working_capital_preview
+            return working_capital_preview(connect, as_of)
     creds = Credentials.from_service_account_file(CRED, scopes=SCOPES)
     client = gspread.authorize(creds)
     sh = client.open_by_key(SHEET_ID)

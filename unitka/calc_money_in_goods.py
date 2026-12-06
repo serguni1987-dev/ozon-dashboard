@@ -1,4 +1,4 @@
-﻿import os
+import os
 import gspread
 from datetime import datetime, timedelta
 from google.oauth2.service_account import Credentials
@@ -9,7 +9,19 @@ CRED = os.path.join(APP_DIR, "app", "credentials.json")
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
 from .config import SHEET_ID  # ID таблицы: app\.env → PULT_SHEET_ID
 
-def build():
+def build_as_of(as_of):
+    """Dated view with actual stock date and explicit availability metadata."""
+    from .stock_dates import parse_day, goods_as_of
+    parse_day(as_of)
+    conn = connect()
+    try:
+        return goods_as_of(conn.cursor(), as_of)
+    finally:
+        conn.close()
+
+def build(as_of=None):
+    if as_of is not None:
+        return build_as_of(as_of)["rows"]
     conn = connect()
     cur = conn.cursor()
 
@@ -27,9 +39,9 @@ def build():
     cur.execute("""
         SELECT sku, SUM(quantity) 
         FROM realization_daily 
-        WHERE date >= ? AND is_return = 0
+        WHERE date >= ? AND substr(date, 1, 10) <= ? AND is_return = 0
         GROUP BY sku
-    """, (date_30d_ago,))
+    """, (date_30d_ago, last_date))
     sales_30d = {row[0]: row[1] for row in cur.fetchall()}
 
     # 3. Собираем остатки и себестоимость
@@ -85,7 +97,12 @@ def build():
     result.sort(key=lambda x: x['stock_value'], reverse=True)
     return result
 
-def main():
+def main(as_of=None):
+    if as_of is not None:
+        from .as_of_context import resolve_as_of
+        if resolve_as_of(as_of)['historical']:
+            from .as_of_views import money_in_goods_preview
+            return money_in_goods_preview(connect, as_of)
     data = build()
     if not data:
         print("Нет данных по остаткам. Запустите python -m unitka.load_stocks")
