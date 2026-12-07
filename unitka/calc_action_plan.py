@@ -37,6 +37,14 @@ _LEGACY_PREFIX = (
 )
 
 
+LEGEND = (
+    "Как читать: 🔴 — делать первым, 🟡 — важно, 🟢 — информация. "
+    "Задачи по одному товару стоят подряд. "
+    "«Эффект, ₽» — оценка разных видов (разрыв цены, замороженные деньги, упущенная выручка, убыток): "
+    "не складывайте, смотрите колонку «Вид оценки». Статус выбирайте из списка в колонке G."
+)
+
+
 def _legacy_rule(problem: str) -> str:
     for prefix, rule_id in _LEGACY_PREFIX:
         if str(problem).startswith(prefix):
@@ -251,6 +259,16 @@ def data_format_requests(sheet_id, row_count, severities):
         reqs.append({"updateDimensionProperties": {
             "range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": col, "endIndex": col + 1},
             "properties": {"pixelSize": width}, "fields": "pixelSize"}})
+    reqs.append({"mergeCells": {"range": rng(2, 3, 0, N_COLS), "mergeType": "MERGE_ALL"}})
+    reqs.append({"repeatCell": {"range": rng(2, 3, 0, N_COLS),
+                 "cell": {"userEnteredFormat": {
+                     "wrapStrategy": "WRAP", "verticalAlignment": "MIDDLE",
+                     "textFormat": {"italic": True, "fontSize": 9,
+                                    "foregroundColor": {"red": 0.35, "green": 0.35, "blue": 0.35}}}},
+                 "fields": "userEnteredFormat(wrapStrategy,verticalAlignment,textFormat)"}})
+    reqs.append({"updateDimensionProperties": {
+        "range": {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": 2, "endIndex": 3},
+        "properties": {"pixelSize": 44}, "fields": "pixelSize"}})
     return reqs
 
 
@@ -318,7 +336,7 @@ def main():
     rows = [
         [f"УМНЫЙ ПЛАН ДЕЙСТВИЙ — {now_str}"],
         HEADER,
-        []
+        [LEGEND]
     ]
 
     for t in all_tasks:
