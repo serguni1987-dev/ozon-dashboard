@@ -128,6 +128,12 @@ def calc_fact(month_str):
     conn = connect()
     cur = conn.cursor()
 
+    if today.year == y and today.month == m and days_passed > 0:
+        cur.execute("SELECT MAX(date) FROM accruals WHERE date >= ? AND date < ?", (d_from, d_to))
+        last_acc = cur.fetchone()[0]
+        if last_acc:
+            days_passed = min(days_passed, int(str(last_acc)[8:10]))
+
     # === Выручка, COGS, расходы Ozon — единая формула finance_core (с комиссией) ===
     from .finance_core import ozon_pnl
     _p = ozon_pnl(cur, d_from, d_to)
