@@ -183,25 +183,35 @@ def build_tasks(cur, tax=None, unit=None, thresholds=None, today=None):
     return build_tasks_and_passports(cur, tax, unit, thresholds, today)[0]
 
 
+# Приоритет вида задачи среди 🟡: сначала упущенные продажи, затем цена, затем неликвид.
+KIND_TIER = {"out_of_stock": 1, "price_below_min": 2, "dead_stock": 3}
+
+
 def order_tasks(tasks):
     """Порядок листа: товары с самой тяжёлой проблемой выше; строки одного товара подряд.
 
-    Внутри товара: срочность, затем сумма. Между товарами: худшая срочность, затем наибольшая сумма
-    среди задач этой срочности.
+    Внутри товара: срочность, вид (для ВАЖНО), затем сумма. Между товарами: худшая срочность,
+    затем вид (для ВАЖНО: упущенные продажи, цена, неликвид), затем наибольшая сумма среди задач этого вида.
     """
     groups = {}
     for t in tasks:
         groups.setdefault(str(t.sku), []).append(t)
 
+    def tier(task):
+        return KIND_TIER.get(task.rule_id, 9) if task.severity == 2 else 0
+
     def group_key(item):
         sku, items = item
         worst = min(x.severity for x in items)
-        # сумма берётся только из самых тяжёлых задач товара: оценки разных видов не смешиваем
-        return (worst, -max(x.money_impact for x in items if x.severity == worst), sku)
+        top = [x for x in items if x.severity == worst]
+        best = min(tier(x) for x in top)
+        # сумма берётся только из задач одного вида: оценки разных видов не смешиваем
+        lead = [x for x in top if tier(x) == best]
+        return (worst, best, -max(x.money_impact for x in lead), sku)
 
     out = []
     for _, items in sorted(groups.items(), key=group_key):
-        out.extend(sorted(items, key=lambda x: (x.severity, -x.money_impact)))
+        out.extend(sorted(items, key=lambda x: (x.severity, tier(x), -x.money_impact)))
     return out
 
 
