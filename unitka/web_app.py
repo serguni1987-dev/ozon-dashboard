@@ -13,7 +13,7 @@ import ollama
 import pandas as pd
 import streamlit as st
 from google.oauth2.service_account import Credentials
-from unitka import checklist, config, freshness, today_view
+from unitka import checklist, config, freshness, today_view, upload_summary
 from unitka.readonly_db import open_readonly
 from unitka.ai_sql_safety import get_schema, read_query
 
@@ -272,24 +272,48 @@ with st.sidebar:
         try:
             folder = Path(config.PROJECT) / "app" / "downloads"
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / (uuid.uuid4().hex + ".xlsx")
+            path = folder / upload_summary.safe_upload_name(uploaded.name, datetime.datetime.now())
             path.write_bytes(uploaded.getbuffer())
-            with st.spinner("Импорт Excel..."):
+            child_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+            with st.spinner("Загружаю файл и обновляю чек-лист..."):
                 result = subprocess.run(
                     [sys.executable, "-m", "unitka.load_sales_xlsx", "--file", str(path)],
                     cwd=str(config.PROJECT), capture_output=True, text=True,
-                    encoding="utf-8", errors="replace",
-                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                    encoding="utf-8", errors="replace", env=child_env,
                 )
-            if result.returncode:
-                st.error(result.stderr or result.stdout or "Ошибка импорта.")
+                output = (result.stdout or "") + "\n" + (result.stderr or "")
+                summary = upload_summary.parse_import_summary(output)
+                today_msk = datetime.datetime.now(ZoneInfo("Europe/Moscow")).date()
+                level, text = upload_summary.describe_import(result.returncode, summary, today_msk)
+                refresh_note = ""
+                if level != "error":
+                    execute_sql.clear()
+                    get_db_schema.clear()
+                    load_today.clear()
+                    refresh_note = " Чек-лист обновится вечером."
+                    try:
+                        refreshed = subprocess.run(
+                            [sys.executable, "-m", "unitka.build_checklist", "--refresh"],
+                            cwd=str(config.PROJECT), capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", env=child_env, timeout=180,
+                        )
+                        if refreshed.returncode == 0:
+                            refresh_note = " Чек-лист обновлён."
+                    except Exception:
+                        pass
+            if level == "error":
+                st.error(text)
+            elif level == "warn":
+                st.warning(text + refresh_note)
             else:
-                execute_sql.clear()
-                get_db_schema.clear()
-                load_today.clear()
-                st.success("Импорт завершён. План в Sheets обновляется отдельно.")
+                st.success(text + refresh_note + " План в Sheets обновляется отдельно.")
+            if level != "ok":
+                with st.expander("Подробности для разработчика"):
+                    st.code(output[-3000:], language="text")
         except Exception as exc:
-            st.error(f"Ошибка импорта: {exc}")
+            st.error("Не удалось загрузить файл. Сообщите разработчику.")
+            with st.expander("Подробности для разработчика"):
+                st.code(str(exc), language="text")
     model = st.text_input("Модель Ollama", value=MODEL).strip()
     if st.button("Очистить историю чата"):
         st.session_state.messages = []

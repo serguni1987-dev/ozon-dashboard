@@ -187,6 +187,7 @@ def load_file(path, date_str=None):
     cur = conn.cursor()
     saved = 0
     skipped = 0
+    row_dates = []
 
     for i in range(data_start, len(df)):
         row_vals = df.iloc[i].tolist()
@@ -238,10 +239,13 @@ def load_file(path, date_str=None):
             path.name, datetime.now().isoformat(),
         ))
         saved += 1
+        row_dates.append(row_date)
 
     conn.commit()
     conn.close()
     logger.info("Сохранено строк: %s, пропущено: %s", saved, skipped)
+    logger.info("ИТОГ ЗАГРУЗКИ: строк=%s; пропущено=%s; период=%s..%s", saved, skipped,
+                min(row_dates) if row_dates else "нет", max(row_dates) if row_dates else "нет")
     return saved
 
 def main():
