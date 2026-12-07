@@ -15,6 +15,7 @@ import streamlit as st
 from google.oauth2.service_account import Credentials
 from unitka import checklist, config, freshness, today_view, upload_summary
 from unitka.readonly_db import open_readonly
+from unitka import refresh_sheets
 from unitka.ai_sql_safety import get_schema, read_query
 
 st.set_page_config(page_title="Пульт Ozon AI", layout="wide")
@@ -249,6 +250,18 @@ with st.sidebar:
         load_action_plan.clear()
         get_db_schema.clear()
         execute_sql.clear()
+    if st.button("Обновить листы (план, ПУЛЬТ, чек-лист)"):
+        with st.spinner("Обновляю листы, это займёт 1–3 минуты..."):
+            outcome = refresh_sheets.run_all(config.PROJECT)
+        load_action_plan.clear()
+        load_today.clear()
+        execute_sql.clear()
+        level, text = refresh_sheets.describe(outcome)
+        getattr(st, level)(text)
+        if level != "success":
+            with st.expander("Подробности для разработчика"):
+                st.code(refresh_sheets.details(outcome), language="text")
+    st.caption("Пересчитывает листы из текущей базы. Новые данные Ozon приходят вечерним обновлением.")
     try:
         plan = load_action_plan(config.SHEET_ID, str(config.CREDENTIALS))
         if not plan:
