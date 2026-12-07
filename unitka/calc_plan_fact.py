@@ -42,6 +42,7 @@ KPI_LIST = [
     ("active_share_revenue", "Доля активных в выручке", "%", "up"),
     ("liq_sold_skus", "Распродано SKU за месяц", "шт", "up"),
     ("roi", "ROI", "%", "up"),   # прибыль / себестоимость проданного; нужен листу «Стратегии»
+    ("dead_stock_value", "Неликвид в товаре", "₽", "down"),
 ]
 
 
@@ -286,6 +287,7 @@ def calc_fact(month_str):
         "buyout": round(buyout, 2),
         "ccc": round(ccc, 1) if ccc else 0,
         "liq_share_stock": round(liq_share_stock, 2),
+        "dead_stock_value": round(liq_stock_value, 2),
         "active_share_revenue": round(active_share_revenue, 2),
         "liq_sold_skus": len(liq_skus),
         "roi": round(roi, 2),
@@ -338,7 +340,7 @@ def write_kpi(sh, month_str, plan_total, fact):
             values.append([name, "—", round(fact_val, 2), "—", "—", "—", "—"])
             continue
         # Доли и проценты (маржа, ДРР, конверсия, выкупаемость, CCC, AOV) не экстраполируются на месяц
-        if unit in ("%", "дн", "дней") or key in ("aov", "ccc"):
+        if unit in ("%", "дн", "дней") or key in ("aov", "ccc", "dead_stock_value"):
             forecast_val = fact_val
         else:
             forecast_val = forecast_month(fact_val, fact["days_passed"], fact["days_in_month"])
