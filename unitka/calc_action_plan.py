@@ -328,6 +328,7 @@ def resolve_statuses(on_sheet: dict, archive: dict, task_keys, today: date, keep
 
 
 def load_status_archive(sh) -> dict:
+    import gspread
     try:
         rows = sh.worksheet(ARCHIVE_TITLE).get_all_values()
     except gspread.WorksheetNotFound:
@@ -339,6 +340,7 @@ def load_status_archive(sh) -> dict:
 
 
 def save_status_archive(sh, archive: dict) -> None:
+    import gspread
     try:
         data = [["key", "status", "last_seen"]] + [[k, v[0], v[1]] for k, v in sorted(archive.items())]
         try:
