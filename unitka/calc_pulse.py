@@ -257,6 +257,7 @@ def build(sh):
 
     # --- 3. НЕЛИКВИД ---
     non_liquid = 0.0
+    dead_split = None
     if last_date:
         cur.execute("""
             SELECT SUM((s.fbo_present + s.fbs_present) * c.cost_price)
@@ -266,6 +267,7 @@ def build(sh):
             AND s.sku NOT IN (SELECT sku FROM realization_daily WHERE date >= date(?, '-60 days') AND is_return = 0)
         """, (last_date, last_date, last_date))
         non_liquid = cur.fetchone()[0] or 0.0
+        dead_split = _dead_stock_split(cur, last_date)
 
     # --- 4. ДЕБИТОРКА ---
     receivables = calc_receivables(cur)       # фактический баланс Ozon
@@ -364,8 +366,15 @@ def build(sh):
                                              f"рекламу и общие расходы Ozon — см. «Юнит-сводка», колонка «Мин. цена с рекламой»."})
     if cash_gap > 0:
         actions.append({"cost": cash_gap, "text": f"🔴 Кассовый разрыв: Не хватает {cash_gap:,.0f} ₽. Ближайший платёж: {next_payment}"})
-    if non_liquid > 0:
-        actions.append({"cost": non_liquid, "text": f"🟡 Неликвид (>60 дней): Заморожено {non_liquid:,.0f} ₽. Запустить распродажу."})
+    if dead_split and dead_split["proven_sum"] > 0:
+        actions.append({"cost": dead_split["proven_sum"],
+                        "text": f"🟡 Давно без продаж (≥{dead_split['threshold_days']} дн.), SKU: {dead_split['proven_count']}, "
+                                f"{dead_split['proven_sum']:,.0f} ₽ по себестоимости (оценка). Решить: распродать или вывести."})
+    if dead_split and dead_split["unproven_sum"] > 0:
+        actions.append({"cost": dead_split["unproven_sum"],
+                        "text": f"🟡 Ни одной продажи в данных, на складе не меньше {dead_split['history_days']} дн. "
+                                f"(история остатков с {dead_split['history_start']}), SKU: {dead_split['unproven_count']}, "
+                                f"{dead_split['unproven_sum']:,.0f} ₽ по себестоимости (оценка). Проверить дату поставки и карточки."})
     actions.sort(key=lambda x: x["cost"], reverse=True)
 
     # --- 7. Сравнение с прошлым месяцем ---
@@ -396,6 +405,42 @@ def build(sh):
         "next_payment": next_payment,
         "rev_current": rev_current, "rev_delta": rev_delta,
     }
+
+
+def _dead_stock_split(cur, last_date, threshold_days=60):
+    """Неликвид по правилам плана: подтверждённый и без единой продажи при короткой истории остатков."""
+    from . import calc_action_plan as plan
+    today = date.fromisoformat(str(last_date)[:10])
+    cur.execute("SELECT MIN(date) FROM stock_daily")
+    history_start = (cur.fetchone() or [None])[0]
+    last_sale = plan._last_sale_dates(cur)
+    first_stock = plan._first_stock_dates(cur)
+    cur.execute("""
+        SELECT s.sku, s.fbo_present + s.fbs_present, c.cost_price
+        FROM stock_daily s
+        LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history WHERE date_from <= ? GROUP BY sku)) c ON s.sku = c.sku
+        WHERE s.date = ? AND (s.fbo_present + s.fbs_present) > 0
+    """, (last_date, last_date))
+    out = {"threshold_days": threshold_days, "history_start": history_start,
+           "history_days": plan._days_since(history_start, today) if history_start else 0,
+           "proven_count": 0, "proven_sum": 0.0, "unproven_count": 0, "unproven_sum": 0.0}
+    for sku, qty, cost in cur.fetchall():
+        if not cost:
+            continue
+        key = str(sku)
+        sale = last_sale.get(key)
+        ref = sale or first_stock.get(key)
+        if not ref:
+            continue
+        if plan._days_since(ref, today) >= threshold_days:
+            bucket = "proven"
+        elif not sale and str(ref)[:10] <= str(history_start)[:10]:
+            bucket = "unproven"
+        else:
+            continue
+        out[bucket + "_count"] += 1
+        out[bucket + "_sum"] += qty * cost
+    return out
 
 
 def main():
