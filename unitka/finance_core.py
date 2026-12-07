@@ -112,8 +112,8 @@ def ozon_pnl(cur, date_from: str, date_to: str) -> dict:
         closed_months.add(month)
         cogs_monthly += _one(cur, f"""
             SELECT COALESCE(SUM(
-                (COALESCE(json_extract(m.raw_json, '$.delivery_commission.quantity'), m.quantity, 0)
-                 - COALESCE(json_extract(m.raw_json, '$.return_commission.quantity'), 0)) * c.cost_price), 0)
+                (COALESCE(COALESCE(json_extract(m.raw_json, '$.delivery_commission.quantity'), json_extract(m.raw_json, '$.delivery_commission_quantity')), m.quantity, 0)
+                 - COALESCE(COALESCE(json_extract(m.raw_json, '$.return_commission.quantity'), json_extract(m.raw_json, '$.return_commission_quantity')), 0)) * c.cost_price), 0)
             FROM monthly_realization_rows m
             LEFT JOIN ({_COST_LATEST}) c ON m.sku = c.sku
             WHERE m.month = ?""", (month,))

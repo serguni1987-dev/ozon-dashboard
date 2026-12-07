@@ -70,6 +70,17 @@ def _table_exists(cur, name: str) -> bool:
     return cur.fetchone() is not None
 
 
+def _commission_block(j, name):
+    """Блок комиссии: вложенный (API) или плоские ключи name_* (CSV sync_monthly)."""
+    if not isinstance(j, dict):
+        return {}
+    block = j.get(name)
+    if isinstance(block, dict) and block:
+        return block
+    prefix = name + "_"
+    return {k[len(prefix):]: v for k, v in j.items() if k.startswith(prefix)}
+
+
 def sku_economics(cur, date_from: str, date_to: str) -> dict:
     """Экономика по SKU за [date_from, date_to). Возвращает {"skus": {sku: {...}}, "totals": {...}}.
 
@@ -105,8 +116,8 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
                 j = json.loads(raw) if raw else {}
             except (TypeError, ValueError):
                 j = {}
-            dc = j.get("delivery_commission") or {}
-            rc = j.get("return_commission") or {}
+            dc = _commission_block(j, "delivery_commission")
+            rc = _commission_block(j, "return_commission")
             s["delivered"] += _f(dc.get("quantity")) if dc else _f(qty)
             s["returned"] += _f(rc.get("quantity"))
             s["income"] += sum(_f(dc.get(k)) for k in money_keys) - sum(_f(rc.get(k)) for k in money_keys)
