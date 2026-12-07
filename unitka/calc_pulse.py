@@ -197,7 +197,7 @@ def _revenue_compare(d_from, d_to):
     else:
         delta_pct = (current - previous) / previous * 100
         arrow = "⬆" if delta_pct > 0 else "⬇"
-        delta_text = f"{arrow} {abs(delta_pct):.0f}% (было {previous:,.0f} ₽)"
+        delta_text = f"{arrow} {abs(delta_pct):.0f}% (было {previous:,.0f} ₽ за те же дни прошлого месяца)"
     return current, delta_text
 
 
@@ -485,7 +485,7 @@ def main():
     values.append(["KPI — ОТКЛОНЕНИЯ ОТ ПЛАНА", "", "", "", ""])
     if res["kpi_deviations"]:
         for k in res["kpi_deviations"]:
-            line = f"{k['status']} {k['name']}: план {k['plan']} / факт {k['fact']} / прогноз {k['forecast']} (Δ {k['delta']}%)"
+            line = f"{k['status']} {k['name']}: план {k['plan']} / факт {k['fact']} / прогноз при текущем темпе {k['forecast']} (Δ {k['delta']}%)"
             values.append([line, "", "", "", ""])
     else:
         values.append(["Все KPI в норме", "", "", "", ""])
