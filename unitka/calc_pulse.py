@@ -514,12 +514,12 @@ def main():
     c_share = int((res["profits"]["C"] / res["total_profit"] * 100)) if res["total_profit"] > 0 else 0
     for line in [
         f"Всего SKU: {total_sku}",
-        f"A: {sum(res['data']['A'].values())} SKU = {a_share}% прибыли",
-        f"B: {sum(res['data']['B'].values())} SKU = {b_share}% прибыли",
-        f"C: {sum(res['data']['C'].values())} SKU = {c_share}% прибыли",
+        f"A: {sum(res['data']['A'].values())} SKU = {a_share}% вклада в прибыль (ABC, оценка)",
+        f"B: {sum(res['data']['B'].values())} SKU = {b_share}% вклада в прибыль (ABC, оценка)",
+        f"C: {sum(res['data']['C'].values())} SKU = {c_share}% вклада в прибыль (ABC, оценка)",
         f"Мало истории: {res['low_hist']}",
         f"Эпизодический: {res['episodic']}",
-        f"Капитал в товаре: {res['stock_capital']:,.0f} ₽ (в т.ч. по продающимся SKU: {res['total_capital']:,.0f} ₽)",
+        f"Капитал в товаре: {res['stock_capital']:,.0f} ₽ (по SKU из ABC-расчёта, справочно: {res['total_capital']:,.0f} ₽)",
     ]:
         values.append([line, "", "", "", ""])
     values.append(["", "", "", "", ""])
