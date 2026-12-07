@@ -355,9 +355,10 @@ def build(sh):
         top = "; ".join(f"{r['offer_id']} {r['price']:,.0f} → {r['min_direct']:,.0f} ₽" for r in below[:5])
         more = f" и ещё {len(below) - 5}" if len(below) > 5 else ""
         actions.append({"cost": price_alerts["loss_per_stock"] + 1e9,
-                        "text": f"🔴 Цена ниже минимальной у {len(below)} товаров на складе — каждая продажа в убыток "
-                                f"(на остатке это −{price_alerts['loss_per_stock']:,.0f} ₽). Поднять цену: {top}{more}. "
-                                f"Полный список — лист «Юнит-сводка», колонка «МИН. ЦЕНА»."})
+                        "text": f"🔴 Цена ниже расчётного порога у {len(below)} товаров на складе: ценовой разрыв на остатке "
+                                f"{price_alerts['loss_per_stock']:,.0f} ₽ (оценка, не доказанный убыток). "
+                                f"Проверить цену и порог в кабинете Ozon (цена → порог): {top}{more}. "
+                                f"Полный список — лист «План действий»."})
     if price_alerts["thin"]:
         actions.append({"cost": 0.5, "text": f"🟡 Ещё {len(price_alerts['thin'])} товаров продаются выше минимума, но не покрывают "
                                              f"рекламу и общие расходы Ozon — см. «Юнит-сводка», колонка «Мин. цена с рекламой»."})
