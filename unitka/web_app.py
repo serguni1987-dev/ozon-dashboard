@@ -250,7 +250,7 @@ with st.sidebar:
         load_action_plan.clear()
         get_db_schema.clear()
         execute_sql.clear()
-    if st.button("Обновить листы (план, ПУЛЬТ, чек-лист)"):
+    if st.button("Обновить листы (план, KPI, ПУЛЬТ, чек-лист)"):
         with st.spinner("Обновляю листы, это займёт 1–3 минуты..."):
             outcome = refresh_sheets.run_all(config.PROJECT)
         load_action_plan.clear()

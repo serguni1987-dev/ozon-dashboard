@@ -7,6 +7,7 @@ from pathlib import Path
 
 STEPS = [
     ("План действий", "unitka.calc_action_plan", []),
+    ("KPI", "unitka.calc_plan_fact", []),
     ("ПУЛЬТ", "unitka.calc_pulse", []),
     ("ЧЕК-ЛИСТ", "unitka.build_checklist", ["--refresh"]),
 ]
@@ -68,7 +69,7 @@ def describe(outcome):
         return "warning", "Обновление уже выполняется. Подождите несколько минут."
     failed = [s["name"] for s in outcome["steps"] if not s["ok"]]
     if not failed:
-        return "success", "Листы «План действий», «ПУЛЬТ» и «ЧЕК-ЛИСТ» обновлены."
+        return "success", "Листы «План действий», «KPI», «ПУЛЬТ» и «ЧЕК-ЛИСТ» обновлены."
     if len(failed) == len(outcome["steps"]):
         return "error", "Листы не обновились. Проверьте VPN и сообщите разработчику."
     return "warning", "Обновились не все листы. Не обновлено: " + ", ".join(failed) + "."
