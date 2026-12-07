@@ -48,11 +48,13 @@ def main():
     results = []
 
     # 0. Воронка: загрузка свежего .xlsx из app/downloads (не падает, если папка пустая)
+    load_failed = False
     try:
-        load_sales_xlsx.main()
-    except SystemExit:
-        pass
+        load_failed = load_sales_xlsx.main() == 1
+    except SystemExit as e:
+        load_failed = e.code not in (None, 0)
     except Exception as e:
+        load_failed = True
         logger.warning(f"[WARN] Загрузка xlsx: {type(e).__name__}: {e}")
 
     if not args.skip_sku_map:
@@ -77,6 +79,8 @@ def main():
     logger.info("ИТОГИ:")
     for name, ok in results:
         logger.info(f"  [{'OK' if ok else 'FAIL'}] {name}")
+    if load_failed:
+        logger.warning("  [WARN] 0. Загрузка воронки: файл не прочитан, данные воронки не обновлены")
     logger.info("=" * 60)
 
     failed = sum(1 for _, ok in results if not ok)

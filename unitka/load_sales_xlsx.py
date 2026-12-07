@@ -1,5 +1,6 @@
 """unitka/load_sales_xlsx.py — загрузка воронки из xlsx Ozon."""
 import argparse
+import sys
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -167,7 +168,7 @@ def load_file(path, date_str=None):
     headers, data_start, sku_col = _build_headers(df)
     if headers is None:
         logger.error("Не нашёл заголовки")
-        return 0
+        return None
 
     logger.info("Заголовки найдены, данные с строки %s", data_start)
 
@@ -180,7 +181,7 @@ def load_file(path, date_str=None):
 
     if cols["sku"] is None:
         logger.error("Критично: не нашёл колонку SKU.")
-        return 0
+        return None
 
     conn = connect()
     ensure_table(conn)
@@ -277,8 +278,7 @@ def main():
         if not path.exists():
             logger.error("Файл не найден: %s", path)
             return
-        load_file(path, args.date)
-        return
+        return 1 if load_file(path, args.date) is None else 0
 
     if not DOWNLOADS.exists():
         DOWNLOADS.mkdir(parents=True, exist_ok=True)
@@ -290,7 +290,8 @@ def main():
         logger.warning("В %s нет .xlsx файлов.", DOWNLOADS)
         return
 
-    load_file(path, args.date)
+    return 1 if load_file(path, args.date) is None else 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
