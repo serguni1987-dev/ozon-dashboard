@@ -221,7 +221,7 @@ def task_row(t, status, passport=None):
     ]
 
 
-def data_format_requests(sheet_id, row_count, severities):
+def data_format_requests(sheet_id, row_count, severities, skus=None):
     """Сброс старой раскраски/списков в зоне данных и новая раскраска по срочности + список статусов."""
     def rng(r0, r1, c0=0, c1=N_COLS):
         return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1,
@@ -259,6 +259,21 @@ def data_format_requests(sheet_id, row_count, severities):
         reqs.append({"updateDimensionProperties": {
             "range": {"sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": col, "endIndex": col + 1},
             "properties": {"pixelSize": width}, "fields": "pixelSize"}})
+    reqs.append({"repeatCell": {"range": rng(DATA_START_ROW, end, 0, N_COLS),
+                 "cell": {"userEnteredFormat": {"verticalAlignment": "TOP"}},
+                 "fields": "userEnteredFormat.verticalAlignment"}})
+    for c0, c1, align in ((1, 3, "LEFT"), (8, 10, "CENTER")):
+        reqs.append({"repeatCell": {"range": rng(DATA_START_ROW, end, c0, c1),
+                     "cell": {"userEnteredFormat": {"horizontalAlignment": align}},
+                     "fields": "userEnteredFormat.horizontalAlignment"}})
+    reqs.append({"updateBorders": {"range": rng(DATA_START_ROW, end),
+                 "top": {"style": "NONE"}, "innerHorizontal": {"style": "NONE"}}})
+    if skus:
+        for i in range(1, min(len(skus), len(severities))):
+            if skus[i] != skus[i - 1]:
+                reqs.append({"updateBorders": {
+                    "range": rng(DATA_START_ROW + i, DATA_START_ROW + i + 1),
+                    "top": {"style": "SOLID", "color": {"red": 0.6, "green": 0.6, "blue": 0.6}}}})
     reqs.append({"mergeCells": {"range": rng(2, 3, 0, N_COLS), "mergeType": "MERGE_ALL"}})
     reqs.append({"repeatCell": {"range": rng(2, 3, 0, N_COLS),
                  "cell": {"userEnteredFormat": {
@@ -361,7 +376,8 @@ def main():
         {"updateDimensionProperties": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 3, "endIndex": 5}, "properties": {"pixelSize": 300}, "fields": "pixelSize"}},
         {"updateDimensionProperties": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 7, "endIndex": 8}, "properties": {"hiddenByUser": True}, "fields": "hiddenByUser"}}
     ]
-    reqs += data_format_requests(ws.id, ws.row_count, [t.severity for t in all_tasks])
+    reqs += data_format_requests(ws.id, ws.row_count, [t.severity for t in all_tasks],
+                                 [str(t.sku) for t in all_tasks])
     sh.batch_update({"requests": reqs})
 
     print(f"УСПЕХ! Найдено проблем: {len(all_tasks)}")

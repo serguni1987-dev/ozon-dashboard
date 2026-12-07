@@ -73,8 +73,12 @@ def check_price_below_min(sku_data: dict) -> Optional[Task]:
     gap = (min_price - price) * stock
     if not math.isfinite(gap):
         return None
+    # Понижаем срочность только при известных нулевых продажах.
+    # Неизвестные/некорректные данные не считаем отсутствием продаж.
+    sold = _finite(sku_data.get("sold_14d"))
+    severity = 2 if sold is not None and sold == 0 else 1
     return Task(
-        rule_id="price_below_min", severity=1, sku=sku_data["sku"],
+        rule_id="price_below_min", severity=severity, sku=sku_data["sku"],
         offer_id=sku_data.get("offer_id", ""),
         problem=(f"Цена {_rub(price)} ₽ ниже расчётного порога {_rub(min_price)} ₽ "
                  "(ценовой разрыв, не денежный убыток)"),
@@ -155,10 +159,29 @@ def check_negative_margin(sku_data: dict) -> Optional[Task]:
 ALL_RULES = [check_price_below_min, check_out_of_stock, check_dead_stock, check_negative_margin]
 
 
+def _align_price_action_with_dead_stock(tasks, sku_data):
+    """Неликвид + цена ниже порога: не требуем поднимать цену до порога, пока не решено про распродажу."""
+    ids = {t.rule_id for t in tasks}
+    if not {"dead_stock", "price_below_min"} <= ids:
+        return
+    min_price = _finite(sku_data.get("min_price"))
+    threshold = f" {_rub(min_price)} ₽" if min_price is not None and min_price > 0 else ""
+    action = ("Неликвид: сначала решите, распродавать ли товар (см. задачу «Неликвид»); "
+              f"повышать цену до порога{threshold} не обязательно. Порог и тарифы проверить после решения")
+    for i, t in enumerate(tasks):
+        if t.rule_id == "price_below_min":
+            try:
+                t.action = action
+            except AttributeError:
+                import dataclasses
+                tasks[i] = dataclasses.replace(t, action=action)
+
+
 def evaluate_sku(sku_data: dict) -> List[Task]:
     tasks = []
     for rule_func in ALL_RULES:
         result = rule_func(sku_data)
         if result:
             tasks.append(result)
+    _align_price_action_with_dead_stock(tasks, sku_data)
     return tasks
