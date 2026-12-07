@@ -297,6 +297,66 @@ def data_format_requests(sheet_id, row_count, severities, skus=None):
     return reqs
 
 
+STATUS_KEEP_DAYS = 30
+ARCHIVE_TITLE = "_статусы_плана"
+
+
+def resolve_statuses(on_sheet: dict, archive: dict, task_keys, today: date, keep_days: int = STATUS_KEEP_DAYS):
+    """Статус берётся со старого листа; если задачи там не было, берётся свежий статус из архива.
+
+    Возвращает (статусы для задач, обновлённый архив). Ручной сброс на «Новая» главнее архива.
+    """
+    def fresh(item):
+        try:
+            return (today - date.fromisoformat(item[1])).days <= keep_days
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    resolved = {}
+    new_archive = {k: v for k, v in archive.items() if fresh(v)}
+    for key in task_keys:
+        if key in on_sheet:
+            resolved[key] = on_sheet[key] or STATUS_NEW
+        elif key in new_archive:
+            resolved[key] = new_archive[key][0]
+    for key, status in on_sheet.items():
+        if status and status != STATUS_NEW:
+            new_archive[key] = (status, today.isoformat())
+        else:
+            new_archive.pop(key, None)
+    return resolved, new_archive
+
+
+def load_status_archive(sh) -> dict:
+    try:
+        rows = sh.worksheet(ARCHIVE_TITLE).get_all_values()
+    except gspread.WorksheetNotFound:
+        return {}
+    except Exception as exc:
+        print(f"Архив статусов не прочитан: {exc}")
+        return {}
+    return {r[0]: (r[1], r[2]) for r in rows[1:] if len(r) >= 3 and r[0] and r[1]}
+
+
+def save_status_archive(sh, archive: dict) -> None:
+    try:
+        data = [["key", "status", "last_seen"]] + [[k, v[0], v[1]] for k, v in sorted(archive.items())]
+        try:
+            ws = sh.worksheet(ARCHIVE_TITLE)
+        except gspread.WorksheetNotFound:
+            ws = sh.add_worksheet(title=ARCHIVE_TITLE, rows=max(100, len(data) + 20), cols=3)
+        if ws.row_count < len(data):
+            ws.resize(rows=len(data) + 20)
+        ws.clear()
+        ws.update(values=data, range_name="A1", value_input_option="RAW")
+        try:
+            ws.hide()
+        except Exception:
+            pass
+    except Exception as exc:
+        print(f"Архив статусов не сохранён: {exc}")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Умный план действий")
     ap.add_argument("--local", action="store_true", help="без Google Sheets: посчитать и напечатать")
@@ -352,6 +412,10 @@ def main():
     except gspread.WorksheetNotFound:
         pass
 
+    task_keys = {f"{t.rule_id}_{t.sku}" for t in all_tasks}
+    resolved_statuses, status_archive = resolve_statuses(
+        existing_statuses, load_status_archive(sh), task_keys, date.today())
+
     try:
         ws = sh.worksheet(SHEET_TITLE)
     except gspread.WorksheetNotFound:
@@ -365,7 +429,7 @@ def main():
     ]
 
     for t in all_tasks:
-        status = existing_statuses.get(f"{t.rule_id}_{t.sku}") or STATUS_NEW
+        status = resolved_statuses.get(f"{t.rule_id}_{t.sku}") or STATUS_NEW
         rows.append(task_row(t, status, passports.get(str(t.sku))))
 
     # Лист мог быть создан на 7 колонок и 200 строк — расширяем, иначе запись упадёт
@@ -389,6 +453,7 @@ def main():
     reqs += data_format_requests(ws.id, ws.row_count, [t.severity for t in all_tasks],
                                  [str(t.sku) for t in all_tasks])
     sh.batch_update({"requests": reqs})
+    save_status_archive(sh, status_archive)
 
     print(f"УСПЕХ! Найдено проблем: {len(all_tasks)}")
     print(f"Сумма оценок: {sum(t.money_impact for t in all_tasks):,.0f} ₽ (разные виды, не складывать)")
