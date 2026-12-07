@@ -45,13 +45,15 @@ def _legacy_rule(problem: str) -> str:
 
 
 def _last_sale_dates(cur) -> dict:
-    """Дата последней продажи по SKU: начисления (доставка) и отправления (заказ) — что позже."""
+    """Дата последней продажи по SKU: максимум из начислений, отправлений и реализации."""
     out = {}
     queries = (
         "SELECT sku, MAX(substr(date,1,10)) FROM accruals "
         "WHERE accrued_category = 'POSTING' AND COALESCE(sale_price,0) > 0 GROUP BY sku",
         "SELECT sku, MAX(substr(date,1,10)) FROM postings_daily "
         "WHERE COALESCE(is_cancelled,0) = 0 GROUP BY sku",
+        "SELECT sku, MAX(substr(date,1,10)) FROM realization_daily "
+        "WHERE is_return = 0 GROUP BY sku",
     )
     for sql in queries:
         try:
