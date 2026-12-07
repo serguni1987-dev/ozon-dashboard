@@ -250,7 +250,7 @@ def load_file(path, date_str=None):
     return saved
 
 
-REPORT_GLOB = "analytics_report_daily_*.xlsx"
+REPORT_GLOB = "*analytics_report_daily_*.xlsx"
 
 
 def pick_latest_report(folder):
