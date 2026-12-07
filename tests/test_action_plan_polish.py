@@ -60,7 +60,7 @@ def sku(**o):
 def test_dead_stock_and_price_gap_get_consistent_price_action():
     tasks = {t.rule_id: t for t in r.evaluate_sku(sku())}
     assert {"dead_stock", "price_below_min"} <= set(tasks)
-    assert "не обязательно" in tasks["price_below_min"].action
+    assert "после решения" in tasks["price_below_min"].action
     assert "Неликвид" in tasks["price_below_min"].action
     assert tasks["dead_stock"].action == "Распродать (цена возврата денег) или вывести"
     assert tasks["price_below_min"].severity == 2

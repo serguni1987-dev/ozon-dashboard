@@ -293,7 +293,7 @@ def data_format_requests(sheet_id, row_count, severities, skus=None):
                  "fields": "userEnteredFormat(wrapStrategy,verticalAlignment,textFormat)"}})
     reqs.append({"updateDimensionProperties": {
         "range": {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": 2, "endIndex": 3},
-        "properties": {"pixelSize": 44}, "fields": "pixelSize"}})
+        "properties": {"pixelSize": 30}, "fields": "pixelSize"}})
     return reqs
 
 
@@ -377,7 +377,7 @@ def main():
 
     # Форматирование
     reqs = [
-        {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 7},
+        {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": N_COLS},
          "cell": {"userEnteredFormat": {"backgroundColor": {"red": 0.18, "green": 0.33, "blue": 0.59}, "horizontalAlignment": "CENTER", "textFormat": {"bold": True, "fontSize": 14, "foregroundColor": {"red": 1, "green": 1, "blue": 1}}}},
          "fields": "userEnteredFormat"}},
         {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": N_COLS},

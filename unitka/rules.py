@@ -166,8 +166,8 @@ def _align_price_action_with_dead_stock(tasks, sku_data):
         return
     min_price = _finite(sku_data.get("min_price"))
     threshold = f" {_rub(min_price)} ₽" if min_price is not None and min_price > 0 else ""
-    action = ("Неликвид: сначала решите, распродавать ли товар (см. задачу «Неликвид»); "
-              f"повышать цену до порога{threshold} не обязательно. Порог и тарифы проверить после решения")
+    action = ("Сначала решите, распродавать ли товар (строка «Неликвид» ниже); "
+              f"порог{threshold} проверить после решения")
     for i, t in enumerate(tasks):
         if t.rule_id == "price_below_min":
             try:
