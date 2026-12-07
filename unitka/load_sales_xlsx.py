@@ -248,6 +248,24 @@ def load_file(path, date_str=None):
                 min(row_dates) if row_dates else "нет", max(row_dates) if row_dates else "нет")
     return saved
 
+
+REPORT_GLOB = "analytics_report_daily_*.xlsx"
+
+
+def pick_latest_report(folder):
+    def newest(paths):
+        return sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    reports = newest(folder.glob(REPORT_GLOB))
+    if reports:
+        return reports[0]
+    others = newest(folder.glob("*.xlsx"))
+    if others:
+        logger.warning("Нет файлов %s, беру самый свежий .xlsx: %s", REPORT_GLOB, others[0].name)
+        return others[0]
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Загрузка воронки из xlsx Ozon")
     parser.add_argument("--file", help="Путь к конкретному .xlsx")
@@ -267,12 +285,11 @@ def main():
         logger.warning("Папка %s создана.", DOWNLOADS)
         return
 
-    files = sorted(DOWNLOADS.glob("*.xlsx"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not files:
+    path = pick_latest_report(DOWNLOADS)
+    if path is None:
         logger.warning("В %s нет .xlsx файлов.", DOWNLOADS)
         return
 
-    path = files[0]
     load_file(path, args.date)
 
 if __name__ == "__main__":
