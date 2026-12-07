@@ -158,6 +158,23 @@ def ensure_table(conn):
         logger.warning("Уникальный индекс не создан (останутся дубли): %s", e)
     conn.commit()
 
+def incomplete_last_day(row_dates, min_ratio=0.5, min_days=3):
+    """Последний день отчёта «недосчитан», если строк меньше min_ratio от медианы остальных.
+    Возвращает (дата, строк, медиана) или None."""
+    from collections import Counter
+    counts = Counter(d for d in row_dates if d)
+    if len(counts) < min_days:
+        return None
+    days = sorted(counts)
+    last = days[-1]
+    rest = sorted(counts[d] for d in days[:-1])
+    mid = len(rest) // 2
+    median = rest[mid] if len(rest) % 2 else (rest[mid - 1] + rest[mid]) / 2
+    if median > 0 and counts[last] < median * min_ratio:
+        return last, counts[last], median
+    return None
+
+
 def load_file(path, date_str=None):
     if date_str is None:
         date_str = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d")
@@ -247,6 +264,11 @@ def load_file(path, date_str=None):
     logger.info("Сохранено строк: %s, пропущено: %s", saved, skipped)
     logger.info("ИТОГ ЗАГРУЗКИ: строк=%s; пропущено=%s; период=%s..%s", saved, skipped,
                 min(row_dates) if row_dates else "нет", max(row_dates) if row_dates else "нет")
+    gap = incomplete_last_day(row_dates)
+    if gap:
+        logger.warning("Последний день отчёта %s неполный: %s строк при обычных ~%d "
+                       "(Ozon, вероятно, не досчитал день) — загрузите отчёт позже",
+                       gap[0], gap[1], gap[2])
     return saved
 
 
