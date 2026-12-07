@@ -15,6 +15,20 @@ TITLE = {
     "out_of_stock": "Нет в наличии",
     "dead_stock": "Неликвид",
 }
+PRICE_IDLE_TIER = 1.5   # цена ниже порога без продаж за 14 дней: между «нет в наличии» и «неликвид»
+
+
+def _rule_tier(rule_id: str, passport: dict) -> float:
+    if rule_id == "price_below_min":
+        sold = (passport or {}).get("sold_14d")
+        try:
+            if sold is not None and sold != "" and float(sold) == 0:
+                return PRICE_IDLE_TIER
+        except (TypeError, ValueError):
+            pass
+    return TIER.get(rule_id, 3)
+
+
 KIND = {
     "negative_margin": "убыток за 30 дней",
     "price_below_min": "ценовой разрыв на остатке, не денежный убыток",
@@ -30,11 +44,15 @@ def group_by_sku(tasks: list[dict], passports: dict) -> list[dict]:
         card["tasks"].append(t)
     out = []
     for sku, card in cards.items():
-        card["tasks"].sort(key=lambda t: (TIER.get(t["rule_id"], 3), -t["effect"]))
+        passport = passports.get(sku, {})
+        card["tasks"].sort(key=lambda t: (_rule_tier(t["rule_id"], passport), -t["effect"]))
         rule_ids = {t["rule_id"] for t in card["tasks"]}
-        card["tier"] = min(TIER.get(r, 3) for r in rule_ids)
+        card["tier"] = min(_rule_tier(r, passport) for r in rule_ids)
         card["top_effect"] = max(t["effect"] for t in card["tasks"])
-        card["passport"] = passports.get(sku, {})
+        # для порядка карточек берём сумму только из задач ведущего вида: разные виды не смешиваем
+        card["sort_effect"] = max(t["effect"] for t in card["tasks"]
+                                  if _rule_tier(t["rule_id"], passport) == card["tier"])
+        card["passport"] = passport
         notes = []
         if {"dead_stock", "price_below_min"} <= rule_ids:
             notes.append("Неликвид: сначала решите, распродавать ли товар ниже порога; "
@@ -43,7 +61,7 @@ def group_by_sku(tasks: list[dict], passports: dict) -> list[dict]:
             notes.append("Не пополнять, пока не исправлена экономика товара.")
         card["notes"] = notes
         out.append(card)
-    out.sort(key=lambda c: (c["tier"], -c["top_effect"], c["offer_id"]))
+    out.sort(key=lambda c: (c["tier"], -c["sort_effect"], c["offer_id"]))
     return out
 
 
