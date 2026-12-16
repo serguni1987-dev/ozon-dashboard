@@ -9,10 +9,10 @@ def fake(extra=()):
     return [{"sheetId": 100 + i, "title": n, "index": i, "hidden": i % 2 == 0} for i, n in enumerate(names)]
 
 
-def test_all_39_sheets_are_mapped_once():
-    assert len(TITLES) == 39 and len(set(TITLES)) == 39
+def test_all_38_sheets_are_mapped_once():
+    assert len(TITLES) == 38 and len(set(TITLES)) == 38
     plan = o.build_plan(fake())
-    assert [p["new_index"] for p in plan] == list(range(39))
+    assert [p["new_index"] for p in plan] == list(range(38))
     assert all(p["code"] != "?" for p in plan)
 
 
@@ -48,5 +48,5 @@ def test_restore_roundtrip_keeps_order_and_color():
     sheets[3]["tabColorStyle"] = {"rgbColor": {"red": 1}}
     saved = o.snapshot(sheets)
     reqs = o.restore_requests(saved)
-    assert [r["updateSheetProperties"]["properties"]["index"] for r in reqs] == list(range(39))
+    assert [r["updateSheetProperties"]["properties"]["index"] for r in reqs] == list(range(38))
     assert reqs[3]["updateSheetProperties"]["properties"]["tabColorStyle"] == {"rgbColor": {"red": 1}}
