@@ -9,6 +9,7 @@ STEPS = [
     ("План действий", "unitka.calc_action_plan", []),
     ("KPI", "unitka.calc_plan_fact", []),
     ("ПУЛЬТ", "unitka.calc_pulse", []),
+    ("ДДС", "unitka.calc_cashflow", []),
     ("ЧЕК-ЛИСТ", "unitka.build_checklist", ["--refresh"]),
 ]
 LOCK_TTL = 900

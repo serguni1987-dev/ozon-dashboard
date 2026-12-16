@@ -34,14 +34,14 @@ class RefreshSheetsTest(unittest.TestCase):
     def test_all_ok(self):
         runner = make_runner()
         out = rs.run_all(self.project, runner=runner)
-        self.assertEqual(len(runner.calls), 4)
+        self.assertEqual(len(runner.calls), 5)
         self.assertEqual(rs.describe(out)[0], "success")
         self.assertFalse((self.project / "app" / ".refresh_sheets.lock").exists())
 
     def test_partial_failure_continues(self):
         runner = make_runner(fail=("unitka.calc_pulse",))
         out = rs.run_all(self.project, runner=runner)
-        self.assertEqual(len(runner.calls), 4)
+        self.assertEqual(len(runner.calls), 5)
         level, text = rs.describe(out)
         self.assertEqual(level, "warning")
         self.assertIn("ПУЛЬТ", text)
@@ -56,6 +56,13 @@ class RefreshSheetsTest(unittest.TestCase):
         rs.run_all(self.project, runner=runner)
         modules = [c[2] for c in runner.calls]
         self.assertLess(modules.index("unitka.calc_plan_fact"), modules.index("unitka.calc_pulse"))
+
+    def test_cashflow_runs_before_checklist(self):
+        runner = make_runner()
+        rs.run_all(self.project, runner=runner)
+        modules = [c[2] for c in runner.calls]
+        self.assertIn("unitka.calc_cashflow", modules)
+        self.assertLess(modules.index("unitka.calc_cashflow"), modules.index("unitka.build_checklist"))
 
     def test_busy_lock(self):
         lock = self.project / "app" / ".refresh_sheets.lock"
