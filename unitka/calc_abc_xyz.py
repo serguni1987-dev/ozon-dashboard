@@ -1,4 +1,4 @@
-"""Reconciled ABC/XYZ candidate. Local preview only; publishing is blocked."""
+"""Reconciled ABC/XYZ model. Preview by default; --publish adds a new period to abc_xyz."""
 from __future__ import annotations
 
 import argparse
@@ -160,24 +160,54 @@ def _compute(dfrom, dto, settings, db_path=None):
         return compute_from_connection(conn,dfrom.isoformat(),dto.isoformat(),settings)
 
 
+def publish_to_db(data, db_path=None):
+    if db_path is None:
+        from .config import DB_PATH
+        db_path = DB_PATH
+    path = Path(db_path).resolve()
+    if not path.is_file():
+        raise ValueError("Database not found")
+    if not data["items"]:
+        raise ValueError("Nothing to publish")
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = [(data["period"], int(i["sku"]), i["profit"], i["revenue"], i["qty"], i["abc"], i["xyz"],
+             i["matrix"], i["share"], i["cum"], i["cv"], i["capital"], i["recommendation"], stamp)
+            for i in data["items"]]
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as conn:
+        conn.execute("PRAGMA busy_timeout=30000")
+        with conn:
+            conn.execute("DELETE FROM abc_xyz WHERE period=?", (data["period"],))
+            conn.executemany("INSERT INTO abc_xyz(period,sku,profit,revenue,qty,abc_class,xyz_class,matrix,"
+                             "share_profit,cum_share,cv,capital,recommendation,fetched_at) "
+                             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
 def _build_full_rows(data):
     return [[i["sku"],i["abc"],i["xyz"],i["matrix"],round(i["revenue"],2),round(i["profit"],2),
         i["qty"],i["share"],i["cum"],i["active_months"],i["cv"] if i["cv"] is not None else "",
         round(i["capital"],2),i["recommendation"]] for i in data["items"]]
 
 
+def _closed_window(today):
+    """9 whole closed months: full monthly realization reports, no estimated COGS."""
+    end = today.replace(day=1) - timedelta(days=1)
+    y, mo = end.year, end.month - 8
+    if mo < 1:
+        y, mo = y - 1, mo + 12
+    return date(y, mo, 1).isoformat(), end.isoformat()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     today = date.today()
-    parser.add_argument("--from",dest="dfrom",default=(today-timedelta(days=270)).isoformat())
-    parser.add_argument("--to",dest="dto",default=(today-timedelta(days=1)).isoformat())
+    parser.add_argument("--from",dest="dfrom",default=_closed_window(today)[0])
+    parser.add_argument("--to",dest="dto",default=_closed_window(today)[1])
     parser.add_argument("--db")
     parser.add_argument("--out-dir",default=str(OUT_DIR))
     parser.add_argument("--local",action="store_true",help="Preview only (default)")
-    parser.add_argument("--publish",action="store_true",help="Blocked until preview and audit approval")
+    parser.add_argument("--publish",action="store_true",help="Add the result to abc_xyz as a new period; other periods are kept")
     args = parser.parse_args(argv)
-    if args.publish:
-        parser.error("Publishing is blocked: existing ABC snapshots and Sheets must remain unchanged")
     try:
         data = _compute(date.fromisoformat(args.dfrom),date.fromisoformat(args.dto),DEFAULT_SETTINGS,args.db)
         folder = Path(args.out_dir);folder.mkdir(parents=True,exist_ok=True)
@@ -188,7 +218,9 @@ def main(argv=None):
         summary = {k:data[k] for k in ("period","model_version","basis","xyz_basis","capital_basis",
             "total_profit","positive_profit_base","total_revenue","cogs_estimated")}
         summary.update(sku_count=len(data["items"]),loss_sku_count=sum(i["profit"]<0 for i in data["items"]),
-                       preview_only=True,settings_source="defaults; Google Sheets not read")
+                       preview_only=not args.publish,settings_source="defaults; Google Sheets not read")
+        if args.publish:
+            summary["published_rows"] = publish_to_db(data, args.db)
         with (folder/(prefix+".json")).open("x",encoding="utf-8") as f:
             json.dump(summary,f,ensure_ascii=False,allow_nan=False,indent=2)
     except (ValueError,KeyError,OverflowError,sqlite3.Error,OSError) as exc:

@@ -51,7 +51,7 @@ def test_bad_fbs(response):
 @pytest.mark.parametrize('response',[{},None,{'result':None},{'result':{}},{'result':[None]}])
 def test_bad_fbo(response):
     with pytest.raises(IngestionError):fetch(Client([response]),A,B,scheme='fbo',limit=1000)
-@pytest.mark.parametrize('scheme,response',[('fbs',{'postings':[],'has_next':False}),('fbo',{'result':[]})])
+@pytest.mark.parametrize('scheme,response',[('fbs',{'postings':[],'has_next':False}),('fbo',{'postings':[],'has_next':False})])
 def test_valid_empty_postings(scheme,response):assert fetch(Client([response]),A,B,scheme=scheme,limit=100)==[]
 def test_repeated_page():
     with pytest.raises(IngestionError):fetch(Client([{'postings':[posting()],'has_next':True}]*2),A,B,scheme='fbs',limit=1)
@@ -160,3 +160,12 @@ def test_stopped_campaign_not_filtered():assert campaign_list({'list':[{'id':1,'
 def test_bad_ad_response(raw):
     with pytest.raises(IngestionError):ad_rows(raw,'1',A,B,'A')
 def test_zero_not_replaced_by_alias():assert ad_rows([{'date':'2026-10-15','expense':0,'moneySpent':99,'impressions':0,'clicks':0,'orders':0,'revenue':0}],'1',A,B,'A')[0][5]==0
+
+def test_fbo_v3_cursor_and_money():
+    p1=posting();p1['posting_number']='P1';p2=posting();p2['posting_number']='P2'
+    for p in (p1,p2):
+        for i in p['products']:i['price']={'amount':str(i['price']),'currency':'RUB'}
+    c=Client([{'postings':[p1],'has_next':True,'cursor':'c1'},{'postings':[p2],'has_next':False,'cursor':''}])
+    rows=fetch(c,A,B,scheme='fbo',limit=1)
+    assert [r['posting_number'] for r in rows]==['P1','P2']
+    assert normalize(rows,A,B,scheme='fbo')[0][4]==100

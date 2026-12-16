@@ -2,25 +2,27 @@
 from .ingestion_safety import IngestionError,number,integer,identifier,day,span,objects,encoded,atomic
 
 def commission_value(record):
-    values=[number(record[k]) for k in ('commission_amount','commission') if record.get(k) is not None]
+    values=[number(record[k].get('amount') if isinstance(record[k],dict) else record[k]) for k in ('commission_amount','commission') if record.get(k) is not None]
     if len(values)==2 and abs(values[0]-values[1])>.005:raise IngestionError('Conflicting commission formats')
     return values[0] if values else None
 
 def fetch(client,start,end,*,scheme,limit,max_pages=10000):
     span(start,end)
     if scheme not in ('fbs','fbo') or type(limit) is not int or limit<1:raise IngestionError('Invalid postings mode')
-    rows=[];seen=set()
+    rows=[];seen=set();cursor=str()
     for page in range(max_pages):
         request={'dir':'ASC','filter':{'since':start+'T00:00:00.000Z','to':end+'T23:59:59.999Z'},'limit':limit,'offset':page*limit,'with':{'analytics_data':True,'financial_data':True}}
-        raw=client._post('/v4/posting/fbs/list' if scheme=='fbs' else '/v2/posting/fbo/list',request)
+        if scheme=='fbo':request={'cursor':cursor,'filter':request['filter'],'limit':limit,'sort_dir':'ASC','with':request['with']}
+        raw=client._post('/v4/posting/fbs/list' if scheme=='fbs' else '/v3/posting/fbo/list',request)
         if not isinstance(raw,dict):raise IngestionError('Invalid postings response')
         if scheme=='fbs':
             body=raw.get('result',raw)
             if not isinstance(body,dict) or 'postings' not in body or type(body.get('has_next')) is not bool:raise IngestionError('Missing postings or has_next')
             batch=objects(body['postings']);more=body['has_next']
         else:
-            if 'result' not in raw:raise IngestionError('Missing FBO result')
-            batch=objects(raw['result']);more=len(batch)==limit
+            if 'postings' not in raw or type(raw.get('has_next')) is not bool:raise IngestionError('Missing FBO postings or has_next')
+            batch=objects(raw['postings']);more=raw['has_next'];cursor=raw.get('cursor') or str()
+            if more and not cursor:raise IngestionError('Missing FBO cursor')
         if len(batch)>limit or (more and not batch):raise IngestionError('Contradictory postings page')
         for row in batch:
             key=identifier(row.get('posting_number'))
@@ -62,7 +64,7 @@ def normalize(postings,start,end,*,scheme):
         if not isinstance(status,str):raise IngestionError('Invalid status')
         raw=encoded(p)
         for item,key in zip(products,keys):
-            qty=integer(item.get('quantity'),minimum=1);price=number(item.get('price'))
+            qty=integer(item.get('quantity'),minimum=1);price=item.get('price');price=number(price.get('amount') if isinstance(price,dict) else price)
             if price<0:raise IngestionError('Negative price')
             commission=by_sku.get(key,total if len(products)==1 else (0.0 if total==0 else None))
             rows.append((stamp,pn,key,qty,price,commission,int(status=='cancelled'),int('return' in status.lower()),status,'api' if scheme=='fbs' else 'api_fbo',raw))

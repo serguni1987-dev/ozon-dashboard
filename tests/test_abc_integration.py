@@ -104,10 +104,46 @@ class AbcIntegrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):a._compute(date(2026,10,1),date(2026,10,31),{},source)
             self.assertFalse(source.exists())
 
-    def test_publish_blocked_before_compute(self):
-        with patch.object(a,"_compute") as compute, contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
-            a.main(["--publish"])
-        compute.assert_not_called()
+    def db(self, folder):
+        from unitka.analytics_db import DDL
+        path = Path(folder)/"t.db"
+        c = sqlite3.connect(path);c.executescript(DDL)
+        c.execute("INSERT INTO abc_xyz(period,sku,profit) VALUES ('OLD',1,5)");c.commit();c.close()
+        return path
+
+    def count(self, path, period):
+        c = sqlite3.connect(path)
+        try:
+            return c.execute("SELECT COUNT(*) FROM abc_xyz WHERE period=?",(period,)).fetchone()[0]
+        finally:
+            c.close()
+
+    def test_publish_adds_period_and_keeps_others(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.db(folder);data = self.compute()
+            for _ in range(2):self.assertEqual(a.publish_to_db(data,path),2)
+            self.assertEqual(self.count(path,data["period"]),2)
+            self.assertEqual(self.count(path,"OLD"),1)
+
+    def test_publish_failure_keeps_previous_rows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.db(folder);data = self.compute();a.publish_to_db(data,path)
+            c = sqlite3.connect(path);c.execute("CREATE TRIGGER fail BEFORE INSERT ON abc_xyz BEGIN SELECT RAISE(ABORT,'injected'); END");c.commit();c.close()
+            with self.assertRaises(sqlite3.Error):a.publish_to_db(data,path)
+            self.assertEqual(self.count(path,data["period"]),2)
+
+    def test_publish_missing_db_not_created(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"absent.db"
+            with self.assertRaises(ValueError):a.publish_to_db(self.compute(),path)
+            self.assertFalse(path.exists())
+
+    def test_cli_publish_reports_rows(self):
+        with tempfile.TemporaryDirectory() as folder,patch.object(a,"_compute",return_value=self.compute()),contextlib.redirect_stdout(io.StringIO()) as stdout:
+            path = self.db(folder)
+            self.assertEqual(a.main(["--from","2026-02-17","--to","2026-11-13","--out-dir",folder,"--db",str(path),"--publish"]),0)
+            summary = json.loads(stdout.getvalue())
+            self.assertFalse(summary["preview_only"]);self.assertEqual(summary["published_rows"],2)
 
     def test_default_cli_only_exports_preview(self):
         with tempfile.TemporaryDirectory() as folder,patch.object(a,"_compute",return_value=self.compute()),contextlib.redirect_stdout(io.StringIO()) as stdout:
