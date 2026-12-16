@@ -219,7 +219,7 @@ def build(sh):
     cur = conn.cursor()
 
     # --- 1. АССОРТИМЕНТ ---
-    cur.execute("SELECT MAX(period) FROM abc_xyz")
+    cur.execute("SELECT MAX(period) FROM abc_xyz WHERE fetched_at = (SELECT MAX(fetched_at) FROM abc_xyz)")
     period = cur.fetchone()[0]
     data = {"A": {"X": 0, "Y": 0, "Z": 0, "N/A": 0}, "B": {"X": 0, "Y": 0, "Z": 0, "N/A": 0}, "C": {"X": 0, "Y": 0, "Z": 0, "N/A": 0}}
     profits = {"A": 0.0, "B": 0.0, "C": 0.0}
