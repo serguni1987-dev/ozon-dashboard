@@ -1,4 +1,4 @@
-﻿"""check_costs_alert.py - tri proverki:
+"""check_costs_alert.py - tri proverki:
 1. SKU iz realizacii bez cost_price / is_own=1
 2. Novye type_id (uslugi Ozon vne CATEGORY_MAP)
 3. SKU iz sales_daily bez cost_price (svezhee)
@@ -57,17 +57,17 @@ if known_ids:
 
 # ── 3. SKU iz sales_daily bez cost_price (D) ──
 for r in c.execute("""
-    SELECT DISTINCT sd.sku, p.offer_id, SUM(sd.delivered) AS dlv
-    FROM sales_daily sd
+    SELECT DISTINCT sd.sku, p.offer_id, SUM(sd.quantity) AS dlv
+    FROM realization_daily sd
     LEFT JOIN products p ON p.sku = sd.sku
-    WHERE sd.date >= '2026-09-01'
-      AND sd.delivered > 0
+    WHERE sd.date >= date('now','-30 days')
+      AND sd.quantity > 0 AND COALESCE(sd.is_return,0) = 0
       AND (p.cost_price IS NULL OR p.cost_price = 0)
     GROUP BY sd.sku
     ORDER BY dlv DESC
 """):
     problems.append(
-        f"  [SALES]  sales_daily bez cost: sku={r['sku']} offer_id={r['offer_id']} "
+        f"  [SALES]  realization_daily bez cost: sku={r['sku']} offer_id={r['offer_id']} "
         f"delivered={r['dlv']}"
     )
 

@@ -139,6 +139,7 @@ $FromDate = (Get-Date).AddDays(-7).ToString("yyyy-MM-dd")
 $ToDate = Get-Date -Format "yyyy-MM-dd"
 [void](Invoke-PyRetry "unitka.load_realization_daily" @("--from", $FromDate, "--to", $ToDate, "--force") -MaxAttempts 1)
 [void](Invoke-PyRetry "unitka.load_postings" @("--from", $FromDate, "--to", $ToDate) -MaxAttempts 1)
+[void](Invoke-PyRetry "unitka.load_postings_fbo" @("--from", $FromDate, "--to", $ToDate) -MaxAttempts 1)
 # Текущие цены и остатки нужны для «МИН. ЦЕНЫ» (Юнит-сводка, Юнит экономика, ПУЛЬТ).
 Set-Location (Join-Path $ProjectRoot "app")
 if (-not (Invoke-CmdRetry "py" @("fetch_current_prices.py") -MaxAttempts 1)) {
@@ -228,6 +229,9 @@ Write-Host "[13/14] Бэкап БД..." -ForegroundColor Yellow
 
 # === ГЕНЕРАЦИЯ УМНОГО ПЛАНА ДЕЙСТВИЙ ===
 Write-Host "[New] Генерация умного плана действий..." -ForegroundColor Yellow
+if (-not (Invoke-PyRetry "unitka.calc_abc_xyz" @("--publish"))) {
+    Write-Host "  unitka.calc_abc_xyz пропущен после повторов." -ForegroundColor Red
+}
 [void](Invoke-PyRetry "unitka.calc_action_plan")
 Write-Host "[14/14] Финальное обновление ПУЛЬТА..." -ForegroundColor Yellow
 if (-not (Invoke-PyRetry "unitka.calc_pulse")) {

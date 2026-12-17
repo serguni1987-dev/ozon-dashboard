@@ -1,10 +1,10 @@
-"""Загрузка FBO-отправлений через /v2/posting/fbo/list."""
+"""Загрузка FBO-отправлений через /v3/posting/fbo/list."""
 import argparse, json, logging, sqlite3
 from unitka import config
 from unitka.ozon_client import OzonClient
 
 logger = logging.getLogger(__name__)
-LIMIT = 1000
+LIMIT = 100
 
 
 def _client():

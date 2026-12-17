@@ -1,4 +1,4 @@
-﻿"""unitka/calc_returns.py — анализ возвратов (источник: postings_daily)."""
+﻿"""unitka/calc_returns.py — анализ возвратов (продажи: postings_daily, возвраты: returns_daily)."""
 import os
 import logging
 import gspread
@@ -37,12 +37,15 @@ def build():
     """)
     sales_by_sku = {str(r[0]): r[1] or 0 for r in cur.fetchall()}
 
-    # 2. Возвраты из postings_daily
+    # 2. Возвраты из returns_daily (Ozon API); is_returned в postings_daily не заполняется
     cur.execute("""
-        SELECT CAST(sku AS INTEGER) AS sku, SUM(quantity) AS qty, SUM(price * quantity) AS lost_rev
-        FROM postings_daily
-        WHERE is_returned = 1
-        GROUP BY CAST(sku AS INTEGER)
+        SELECT CAST(r.sku AS INTEGER) AS sku, SUM(r.quantity) AS qty,
+               SUM(COALESCE(NULLIF(r.price, 0),
+                   (SELECT AVG(p.price) FROM postings_daily p
+                    WHERE CAST(p.sku AS INTEGER) = CAST(r.sku AS INTEGER) AND p.price > 0), 0) * r.quantity) AS lost_rev
+        FROM returns_daily r
+        WHERE r.sku IS NOT NULL AND LENGTH(r.sku) > 0
+        GROUP BY CAST(r.sku AS INTEGER)
     """)
     returns_by_sku = {str(r[0]): {"qty": r[1] or 0, "lost_rev": r[2] or 0} for r in cur.fetchall()}
 

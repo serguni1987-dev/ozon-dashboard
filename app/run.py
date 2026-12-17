@@ -6,11 +6,8 @@ run.py — утренний ритуал. Одна команда:
 4. fetch_current_prices.py — актуальные цены
 5. fetch_current_stocks.py — актуальные остатки
 6. sync_archived.py — только с флагом --archive
-7. sync_decisions.py — решения из Google Sheets
-8. sheets_sync.py — выгрузка в Google Sheets
-9. daily_dashboard.py — локальный пульт
-10. decision_effects.py — дневник
-11. backup_db.py — копия базы
+7. decision_effects.py — дневник
+8. backup_db.py — копия базы
 
 Использование:
   py run.py              # быстрый запуск
@@ -64,7 +61,6 @@ def run(cmd, stop_on_error=True):
 def main():
     do_archive = "--archive" in sys.argv
     skip_effects = "--no-effects" in sys.argv
-    skip_dashboard = "--no-dashboard" in sys.argv
 
     print("=" * 100)
     print(f"УТРЕННИЙ РИТУАЛ  |  {datetime.now().strftime('%d.%m.%Y %H:%M')}")
@@ -125,20 +121,6 @@ def main():
     print("\n[8] Проверка себестоимости...")
     run([PY, "check_costs_alert.py"], stop_on_error=False)
 
-    # 9. Решения из Google Sheets
-    print("\n[9] Синхронизация решений из Google Sheets...")
-    run([PY, "sync_decisions.py"], stop_on_error=False)
-
-    # 10. Google Sheets
-    print("\n[10] Выгружаю в Google Sheets...")
-    run([PY, "sheets_sync.py"], stop_on_error=False)
-
-    # 11. Локальный пульт (пропускается при --no-dashboard)
-    if skip_dashboard:
-        print("\n[11] Пульт не открываю (--no-dashboard)")
-    else:
-        print("\n[11] Открываю пульт...")
-        run([PY, "daily_dashboard.py"])
 
     # 12. Дневник решений
     if not skip_effects:

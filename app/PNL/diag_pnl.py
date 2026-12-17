@@ -18,7 +18,6 @@ files = [
     "sync_finance.py",       # accruals /v1/finance/accrual/by-day
     "calc_monthly_summary.py",  # наш P&L
     "sync_realization.py",   # ← проверим наличие
-    "sheets_sync.py",        # Google Sheets
 ]
 for f in files:
     path = os.path.join(APP_DIR, f)

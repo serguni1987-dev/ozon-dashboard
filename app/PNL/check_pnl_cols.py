@@ -1,8 +1,9 @@
 ﻿import gspread, re
 from google.oauth2.service_account import Credentials
 
-_src = open("sheets_sync.py", encoding="utf-8").read()
-SHEET_ID = re.search(r'SHEET_ID\s*=\s*"([^"]+)"', _src).group(1)
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from unitka.config import SHEET_ID
 
 scopes = ["https://www.googleapis.com/auth/spreadsheets",
           "https://www.googleapis.com/auth/drive"]
