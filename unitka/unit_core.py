@@ -234,7 +234,7 @@ def load_prices(cur) -> dict:
                 sku = int(sku)
             except (TypeError, ValueError):
                 continue
-            cur_price = _f(mprice) or _f(price)
+            cur_price = _f(price) or _f(mprice)
             tariff = max(_f(fbs), _f(fbo))
             out[sku] = {"price": cur_price, "tariff_pct": tariff, "fetched_at": fetched or ""}
     except Exception as exc:  # noqa: BLE001
@@ -264,6 +264,7 @@ def min_prices(cur, eco: dict, tax: dict | None = None, unit: dict | None = None
     target_pct = _f(unit.get("target_margin_pct"))
     other_pct = max(0.0, t["svc_pct_pct"])
     prices = load_prices(cur)
+    store_tariff_pct = max((v["tariff_pct"] for v in prices.values()), default=0.0)
     t["price_params"] = {
         "tax_pct": tax_pct, "overhead_pct": overhead_pct, "target_margin_pct": target_pct,
         "other_pct": other_pct, "store_commission_pct": t["commission_pct"],
@@ -277,12 +278,9 @@ def min_prices(cur, eco: dict, tax: dict | None = None, unit: dict | None = None
         basis = []
         if p.get("tariff_pct", 0) > 0:
             comm_pct = p["tariff_pct"]                      # действующий тариф Ozon
-        elif s["income"] > 0 and s["commission"] > 0:
-            comm_pct = s["commission"] / s["income"] * 100  # факт по SKU
-            basis.append("комиссия — факт SKU")
         else:
-            comm_pct = t["commission_pct"]
-            basis.append("комиссия — средняя")
+            comm_pct = store_tariff_pct or t["commission_pct"]
+            basis.append("комиссия — текущий тариф магазина")
         if s["units"] >= MIN_UNITS_FOR_OWN_RATE:
             fixed_unit = max(0.0, s["svc_fixed"]) / s["units"]
         else:
