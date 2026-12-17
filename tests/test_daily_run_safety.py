@@ -36,7 +36,7 @@ class DailyRunSafetyTests(unittest.TestCase):
                 runner.main()
         self.assertEqual(caught.exception.code, 9)
         self.assertEqual(executed[-1], failing)
-        self.assertFalse(any('sync_pnl.py' in name or name == 'sheets_sync.py' for name in executed))
+        self.assertFalse(any('sync_pnl.py' in name for name in executed))
         return executed
 
     def test_finance_failure_blocks_publishers(self):
@@ -59,3 +59,8 @@ class DailyRunSafetyTests(unittest.TestCase):
         browser = batch.index('start ""')
         self.assertLess(command, gate)
         self.assertLess(gate, browser)
+
+    def test_run_script_has_no_retired_publisher_steps(self):
+        source = (ROOT / 'app/run.py').read_text(encoding='utf-8')
+        for name in ('sheets_sync.py', 'sync_decisions.py', 'daily_dashboard.py'):
+            self.assertNotIn(name, source)
