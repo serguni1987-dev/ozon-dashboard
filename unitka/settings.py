@@ -217,7 +217,7 @@ def manual_inputs(sh, grid: list | None = None) -> dict:
 def unit_params(sh=None, grid: list | None = None) -> dict:
     """Параметры юнит-экономики: {target_margin_pct, overhead_pct}.
     overhead_pct = None → брать фактическую долю общих расходов Ozon за период."""
-    out = {"target_margin_pct": DEFAULT_TARGET_MARGIN_PCT, "overhead_pct": None}
+    out = {"target_margin_pct": DEFAULT_TARGET_MARGIN_PCT, "overhead_pct": None, "floor_margin_pct": None}
     if sh is None and grid is None:
         return out
     grid = read_grid(sh) if grid is None else grid
@@ -228,6 +228,9 @@ def unit_params(sh=None, grid: list | None = None) -> dict:
     val = to_float(_param(params, "общие расходы", "реклама и общие"))
     if val is not None and 0 <= val < 90:
         out["overhead_pct"] = val
+    val = to_float(_param(params, "маржа нижнего порога", "маржа порога"))
+    if val is not None and 0 <= val < 90:
+        out["floor_margin_pct"] = val
     return out
 
 

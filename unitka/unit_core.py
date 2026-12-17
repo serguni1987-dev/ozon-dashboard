@@ -262,11 +262,12 @@ def min_prices(cur, eco: dict, tax: dict | None = None, unit: dict | None = None
     tax_pct = MIN_TAX_PCT_DR if tax.get("regime") == REGIME_DR else _f(tax.get("rate_pct"))
     overhead_pct = unit["overhead_pct"] if unit.get("overhead_pct") is not None else max(0.0, t["overhead_pct"])
     target_pct = _f(unit.get("target_margin_pct"))
+    floor_pct = _f(unit["floor_margin_pct"]) if unit.get("floor_margin_pct") is not None else None
     other_pct = max(0.0, t["svc_pct_pct"])
     prices = load_prices(cur)
     store_tariff_pct = max((v["tariff_pct"] for v in prices.values()), default=0.0)
     t["price_params"] = {
-        "tax_pct": tax_pct, "overhead_pct": overhead_pct, "target_margin_pct": target_pct,
+        "tax_pct": tax_pct, "overhead_pct": overhead_pct, "target_margin_pct": target_pct, "floor_margin_pct": floor_pct,
         "other_pct": other_pct, "store_commission_pct": t["commission_pct"],
         "store_fixed_per_unit": t["fixed_per_unit"],
         "prices_fetched_at": max((p["fetched_at"] for p in prices.values()), default=""),
@@ -292,6 +293,8 @@ def min_prices(cur, eco: dict, tax: dict | None = None, unit: dict | None = None
             "min_direct": price_floor(s["cost_unit"], fixed_unit, direct),
             "min_full": price_floor(s["cost_unit"], fixed_unit, direct + overhead_pct),
             "target": price_floor(s["cost_unit"], fixed_unit, direct + overhead_pct + target_pct),
+            "floor": (price_floor(s["cost_unit"], fixed_unit, direct + floor_pct)
+                      if floor_pct is not None else None),
             "price": p.get("price", 0.0), "headroom_pct": None,
             "basis": "; ".join(basis),
         }

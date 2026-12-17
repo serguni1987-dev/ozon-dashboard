@@ -47,6 +47,26 @@ def build_tasks(floors, sku_to_offer, real_prices):
     return sorted(tasks, key=lambda task: str(task["offer_id"]))
 
 
+def build_floor_plan(floors, sku_to_offer, real_prices):
+    """Read-only plan for the floor-margin limit: (settable, blocked). Not an API payload."""
+    counts = Counter(str(offer) for offer in sku_to_offer.values() if offer)
+    tasks, blocked = [], []
+    for sku, rec in floors.items():
+        offer = sku_to_offer.get(sku)
+        if not offer or counts[str(offer)] != 1:
+            continue
+        floor = _positive(rec.get("floor"))
+        current = _positive(real_prices.get(offer))
+        if floor is None or current is None:
+            continue
+        minimum = float(math.ceil(round(floor, 2)))
+        item = {"offer_id": offer, "min_price": minimum, "current_price": round(current, 2)}
+        (tasks if minimum <= item["current_price"] else blocked).append(item)
+    tasks.sort(key=lambda task: str(task["offer_id"]))
+    blocked.sort(key=lambda task: task["current_price"] / task["min_price"])
+    return tasks, blocked
+
+
 def _preview(limit):
     import gspread
     from google.oauth2.service_account import Credentials
@@ -73,10 +93,14 @@ def _preview(limit):
                 raise ValueError("Ambiguous SKU mapping")
             mapping[sku] = offer
     prices = get_real_prices(OzonClient(), list(mapping.values()))
-    tasks = build_tasks(floors, mapping, prices)
+    tasks, blocked = build_floor_plan(floors, mapping, prices)
     log.warning("PREVIEW ONLY: min-price and auto-action writes are BLOCKED; model floors are not approved")
     for task in tasks[:limit] if limit else tasks:
         log.info("%s: current %.2f; candidate floor %.2f; NOT SENT",
+                 task["offer_id"], task["current_price"], task["min_price"])
+    log.info("Floor can be set: %s; blocked (price below floor, Ozon rejects min_price above price): %s", len(tasks), len(blocked))
+    for task in blocked[:limit] if limit else blocked:
+        log.info("%s: current %.2f; floor %.2f; price below floor, NOT SET",
                  task["offer_id"], task["current_price"], task["min_price"])
     log.info("Candidate tasks: %s; requests to change prices or protection: 0", len(tasks))
     return 0
