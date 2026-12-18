@@ -23,6 +23,23 @@ def _positive(value):
     return number if math.isfinite(number) and number > 0 else None
 
 
+def fill_missing_offers(conn, mapping, floors):
+    """sku -> offer_id from products for SKUs with a floor but absent in sku_map; ambiguous ones stay out."""
+    cols = [row[1] for row in conn.execute("PRAGMA table_info(products)")]
+    sku_col = "sku" if "sku" in cols else "ozon_sku" if "ozon_sku" in cols else None
+    if sku_col is None or "offer_id" not in cols:
+        return {}
+    wanted = sorted({int(s) for s, rec in floors.items() if (rec or {}).get("floor")} - set(mapping))
+    if not wanted:
+        return {}
+    marks = ",".join("?" * len(wanted))
+    found = {}
+    query = f"SELECT {sku_col}, offer_id FROM products WHERE {sku_col} IN ({marks}) AND LENGTH(offer_id) > 0"
+    for sku, offer in conn.execute(query, wanted):
+        found.setdefault(int(sku), set()).add(offer)
+    return {sku: next(iter(offers)) for sku, offers in found.items() if len(offers) == 1}
+
+
 def get_real_prices(client, offer_ids):
     from .auto_repricer import get_real_prices as read_prices
     return read_prices(client, offer_ids)
@@ -92,6 +109,7 @@ def _preview(limit):
             if sku in mapping and mapping[sku] != offer:
                 raise ValueError("Ambiguous SKU mapping")
             mapping[sku] = offer
+        mapping.update(fill_missing_offers(conn, mapping, floors))
     prices = get_real_prices(OzonClient(), list(mapping.values()))
     tasks, blocked = build_floor_plan(floors, mapping, prices)
     log.warning("PREVIEW ONLY: min-price and auto-action writes are BLOCKED; model floors are not approved")

@@ -10,7 +10,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .update_min_prices import _positive, build_floor_plan
+from .update_min_prices import _positive, build_floor_plan, fill_missing_offers
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +86,9 @@ def _load_floors():
             if sku in mapping and mapping[sku] != offer:
                 raise ValueError("Ambiguous SKU mapping")
             mapping[sku] = offer
+        extra = fill_missing_offers(conn, mapping, floors)
+        mapping.update(extra)
+        log.info("sku_map extended from products: %s", len(extra))
     return floors, mapping, path.parent
 
 
