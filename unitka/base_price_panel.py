@@ -1,0 +1,120 @@
+"""Пульт: страница «Базовая цена». Карточка SKU: прибыль, маржа и цена под нужную маржу. Только чтение."""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from . import price_card
+
+DEFAULT_MARGIN = 15.0
+
+
+def build_items(eco, floors):
+    """{артикул: {eco, rec}} только для SKU с артикулом и расчётом по мин. цене."""
+    items = {}
+    for sku, s in eco["skus"].items():
+        offer, rec = s.get("offer_id"), floors.get(sku)
+        if not offer or not rec:
+            continue
+        items[str(offer)] = {
+            "eco": {"offer_id": str(offer), "cost_unit": float(s.get("cost_unit") or 0.0)},
+            "rec": {k: rec.get(k) for k in ("fixed_unit", "rates_pct", "commission_pct", "price", "status", "min_direct")},
+        }
+    return items
+
+
+def find_offers(offers, query):
+    """Артикулы, содержащие запрос без учёта регистра; точное совпадение идёт первым."""
+    q = query.strip().lower()
+    if not q:
+        return []
+    hits = sorted(o for o in offers if q in o.lower())
+    exact = [o for o in hits if o.lower() == q]
+    return exact + [o for o in hits if o not in exact]
+
+
+def load_data(config):
+    import gspread
+    from google.oauth2.service_account import Credentials
+    from . import settings, unit_core
+    from .finance_core import tax_settings
+    from .readonly_db import open_readonly
+
+    creds = Credentials.from_service_account_file(
+        str(config.CREDENTIALS), scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
+    sheet = gspread.authorize(creds).open_by_key(config.SHEET_ID)
+    grid = settings.read_grid(sheet)
+    today = date.today()
+    conn = open_readonly()
+    try:
+        cur = conn.cursor()
+        eco = unit_core.sku_economics(cur, f"{today.year}-01-01", (today + timedelta(days=1)).isoformat())
+        floors = unit_core.min_prices(cur, eco, tax_settings(sheet), settings.unit_params(grid=grid))
+    finally:
+        conn.close()
+    params = eco["totals"]["price_params"]
+    return {"items": build_items(eco, floors), "overhead": float(params["overhead_pct"]),
+            "base": price_card.base_margin(grid=grid), "fetched": params.get("prices_fetched_at") or ""}
+
+
+def money(value):
+    return f"{value:,.0f} ₽".replace(",", " ")
+
+
+def render(config):
+    import pandas as pd
+    import streamlit as st
+
+    st.title("Базовая цена")
+    st.write("Карточка SKU: прибыль и маржа при текущей цене и цена под нужную маржу с учётом общих расходов. "
+             "Страница только считает, в Ozon ничего не записывает.")
+    if st.button("Обновить данные") or "bp_data" not in st.session_state:
+        with st.spinner("Читаю базу и лист НАСТРОЙКИ..."):
+            try:
+                st.session_state["bp_data"] = load_data(config)
+            except Exception as exc:
+                st.session_state.pop("bp_data", None)
+                st.error("Не удалось подготовить данные. Сообщите разработчику.")
+                st.code(str(exc), language="text")
+                return
+    data = st.session_state["bp_data"]
+    base = data["base"]
+    if base is None:
+        st.info(f"В листе НАСТРОЙКИ нет строки «Маржа базовой цены, %». Для примера взято {DEFAULT_MARGIN:.0f} %.")
+    st.caption(f"Общие расходы Ozon: {data['overhead']:.1f} % выручки. Цены из базы на {data['fetched'] or 'неизвестную дату'}.")
+    query = st.text_input("Артикул").strip()
+    if not query:
+        return
+    hits = find_offers(data["items"], query)
+    if not hits:
+        st.warning("Такой артикул не найден.")
+        return
+    offer = hits[0] if len(hits) == 1 else st.selectbox("Найдено несколько, выберите", hits[:50])
+    eco, rec = data["items"][offer]["eco"], data["items"][offer]["rec"]
+    margin = st.number_input("Маржа для расчёта, %", min_value=0.0, max_value=89.0,
+                             value=float(base if base is not None else DEFAULT_MARGIN), step=1.0)
+    price = rec["price"] or 0.0
+    if eco["cost_unit"] <= 0:
+        st.warning("У SKU нет себестоимости, расчёт невозможен.")
+        return
+    if price <= 0:
+        st.warning("У SKU нет текущей цены в базе.")
+        return
+    card = price_card.sku_card(eco, rec, data["overhead"], price, margin)
+    one, two, three = st.columns(3)
+    one.metric("Цена сейчас", money(price))
+    two.metric("Прибыль на штуку", money(card["profit_unit"]))
+    three.metric("Маржа сейчас", f"{card['margin_now']:.1f} %")
+    if card["target_price"] is None:
+        st.error("При таких тарифах цену под эту маржу получить нельзя.")
+    else:
+        a, b, c = st.columns(3)
+        a.metric(f"Цена под маржу {margin:.0f} %", money(card["target_price"]))
+        b.metric("Цена в следующем запуске (шаг до ±15 %)", money(card["next_price"]))
+        c.metric("Изменение", f"{(card['next_price'] / price - 1) * 100:+.1f} %")
+    st.dataframe(pd.DataFrame([
+        {"Показатель": "Себестоимость, ₽", "Значение": round(card["cost"], 2)},
+        {"Показатель": "Комиссия Ozon, %", "Значение": round(card["commission_pct"], 2)},
+        {"Показатель": "Эквайринг и налог, %", "Значение": round(rec["rates_pct"] - card["commission_pct"], 2)},
+        {"Показатель": "Фиксированные расходы на штуку, ₽", "Значение": round(card["fixed_unit"], 2)},
+        {"Показатель": "Общие расходы, %", "Значение": round(data["overhead"], 2)},
+    ]), width="stretch", hide_index=True)
