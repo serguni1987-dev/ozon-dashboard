@@ -1,4 +1,4 @@
-"""Пульт: страница «Базовая цена». Карточка SKU: прибыль, маржа и цена под нужную маржу. Только чтение."""
+"""Пульт: страница «Базовая цена». Карточка SKU и просмотр массового обновления. Только чтение."""
 from __future__ import annotations
 
 import time
@@ -7,6 +7,8 @@ from datetime import date, timedelta
 from . import base_price_plan, price_card
 
 DEFAULT_MARGIN = 15.0
+ACTIONS = {"raise": "Поднять", "lower": "Снизить", "keep": "Оставить",
+           "manual": "Решение менеджера", "skip": "Пропущено"}
 
 
 def build_items(eco, floors):
@@ -17,8 +19,10 @@ def build_items(eco, floors):
         if not offer or not rec:
             continue
         items[str(offer)] = {
-            "eco": {"offer_id": str(offer), "cost_unit": float(s.get("cost_unit") or 0.0)},
-            "rec": {k: rec.get(k) for k in ("fixed_unit", "rates_pct", "commission_pct", "price", "status", "min_direct", "basis")},
+            "eco": {"offer_id": str(offer), "cost_unit": float(s.get("cost_unit") or 0.0),
+                    "stock": int(s.get("stock") or 0), "units": float(s.get("units") or 0.0)},
+            "rec": {k: rec.get(k) for k in ("fixed_unit", "rates_pct", "commission_pct", "price",
+                                            "status", "min_direct", "basis")},
         }
     return items
 
@@ -96,29 +100,36 @@ def live_commission(st, offer):
     return value
 
 
-ACTIONS = {"raise": "Поднять", "lower": "Снизить", "keep": "Оставить",
-           "manual": "Решение менеджера", "skip": "Пропущено"}
-
-
-def build_plan(data, margin):
+def fetch_live(offers):
+    """Цены, комиссии и индекс цены всех артикулов из Ozon (читает полностью или падает)."""
     from .auto_repricer import _read_chunk
     from .ozon_client import OzonClient
 
     client = OzonClient()
-    offers = sorted(data["items"])
     live = {}
     for start in range(0, len(offers), 1000):
         live.update(base_price_plan.live_values(_read_chunk(client, offers[start:start + 1000])))
+    return live
+
+
+def build_plan(data, live, margin, manual_gap):
     rows = []
-    for offer in offers:
+    for offer in sorted(data["items"]):
         item = data["items"][offer]
         if offer not in live:
-            rows.append(base_price_plan._row(offer, 0.0, base_price_plan.SKIP, "нет в ответе Ozon"))
-            continue
-        rows.append(base_price_plan.plan_row(offer, item["eco"], item["rec"], data["overhead"], live[offer], margin))
+            row = base_price_plan._row(offer, 0.0, base_price_plan.SKIP, "нет в ответе Ozon")
+        else:
+            row = base_price_plan.plan_row(offer, item["eco"], item["rec"], data["overhead"],
+                                           live[offer], margin, manual_gap)
+        row["stock"], row["units"] = item["eco"]["stock"], item["eco"]["units"]
+        rows.append(row)
     order = list(ACTIONS)
-    rows.sort(key=lambda r: (order.index(r["action"]), r["offer_id"]))
+    rows.sort(key=lambda r: (order.index(r["action"]), -r["stock"], r["offer_id"]))
     return rows
+
+
+def money(value):
+    return f"{value:,.0f} ₽".replace(",", " ")
 
 
 def render_bulk(data):
@@ -136,32 +147,37 @@ def render_bulk(data):
     if st.button("Показать план для всех SKU"):
         with st.spinner("Читаю цены и комиссии в Ozon, это 1-2 минуты..."):
             try:
-                st.session_state["bp_plan"] = build_plan(data, base)
+                st.session_state["bp_live"] = fetch_live(sorted(data["items"]))
             except Exception as exc:
-                st.session_state.pop("bp_plan", None)
+                st.session_state.pop("bp_live", None)
                 st.error("Не удалось прочитать цены из Ozon. Сообщите разработчику.")
                 st.code(str(exc), language="text")
                 return
-    rows = st.session_state.get("bp_plan")
-    if not rows:
+    live = st.session_state.get("bp_live")
+    if not live:
         return
+    gap = st.slider("Решение менеджера, если цена под маржу выше текущей более чем на, %",
+                    min_value=20, max_value=300, value=int(base_price_plan.MANUAL_GAP * 100), step=10)
+    only_stock = st.checkbox("Только товары с остатком", value=True)
+    rows = build_plan(data, live, base, gap / 100.0)
+    if only_stock:
+        rows = [r for r in rows if r["stock"] > 0]
+    st.caption(f"Маржа базовой цены из НАСТРОЕК: {base:g} %. Товаров в списке: {len(rows)}.")
     counts = Counter(r["action"] for r in rows)
     for col, (key, label) in zip(st.columns(len(ACTIONS)), ACTIONS.items()):
         col.metric(label, counts.get(key, 0))
     choice = st.selectbox("Показать", ["Все"] + list(ACTIONS.values()))
     shown = [r for r in rows if choice == "Все" or ACTIONS[r["action"]] == choice]
     table = pd.DataFrame([{
-        "Артикул": r["offer_id"], "Действие": ACTIONS[r["action"]], "Цена": r["price"],
-        "Новая цена": r["new_price"], "Изменение, %": r["change_pct"], "Маржа сейчас, %": r["margin_now"],
-        "Маржа после, %": r["margin_new"], "Цена под маржу": r["target_price"], "Примечание": r["note"],
+        "Артикул": r["offer_id"], "Действие": ACTIONS[r["action"]], "Остаток, шт.": r["stock"],
+        "Продано за год, шт.": r["units"], "Цена": r["price"], "Новая цена": r["new_price"],
+        "Изменение, %": r["change_pct"], "Маржа сейчас, %": r["margin_now"], "Маржа после, %": r["margin_new"],
+        "Цена под маржу": r["target_price"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
+        "Примечание": r["note"],
     } for r in shown])
     st.dataframe(table, width="stretch", hide_index=True)
     st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
                        "base_price_plan.csv", "text/csv")
-
-
-def money(value):
-    return f"{value:,.0f} ₽".replace(",", " ")
 
 
 def render(config):
@@ -172,6 +188,7 @@ def render(config):
     st.write("Карточка SKU: прибыль и маржа при текущей цене и цена под нужную маржу с учётом общих расходов. "
              "Страница только считает, в Ozon ничего не записывает.")
     if st.button("Обновить данные") or "bp_data" not in st.session_state:
+        st.session_state.pop("bp_live", None)
         with st.spinner("Читаю базу и лист НАСТРОЙКИ..."):
             try:
                 st.session_state["bp_data"] = load_data(config)
@@ -182,11 +199,12 @@ def render(config):
                 return
     data = st.session_state["bp_data"]
     base = data["base"]
-    if base is None:
-        st.info(f"В листе НАСТРОЙКИ нет строки «Маржа базовой цены, %». Для примера взято {DEFAULT_MARGIN:.0f} %.")
     st.caption(f"Общие расходы Ozon: {data['overhead']:.1f} % выручки. Цены из базы на {data['fetched'] or 'неизвестную дату'}.")
     render_bulk(data)
     st.divider()
+    st.subheader("Карточка SKU")
+    if base is None:
+        st.info(f"В листе НАСТРОЙКИ нет строки «Маржа базовой цены, %». Для примера взято {DEFAULT_MARGIN:.0f} %.")
     query = st.text_input("Артикул").strip()
     if not query:
         return

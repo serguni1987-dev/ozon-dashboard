@@ -40,4 +40,9 @@ def test_skips_without_cost_price_or_commission():
 def test_live_values_parses_ozon_items():
     items = [{"offer_id": "A", "price": {"price": "250", "old_price": "400", "min_price": "200"},
               "commissions": {"sales_percent_fbo": 40, "sales_percent_fbs": 35}}, {"price": {}}]
-    assert bp.live_values(items) == {"A": {"price": 250.0, "old_price": 400.0, "min_price": 200.0, "commission": 40.0}}
+    assert bp.live_values(items) == {"A": {"price": 250.0, "old_price": 400.0, "min_price": 200.0, "commission": 40.0, "index": ""}}
+def test_manual_gap_is_adjustable():
+    live = {"price": 100.0, "commission": 20.0, "min_price": 0.0}
+    assert bp.plan_row("A", ECO, REC, 10.0, live, 10.0)["action"] == bp.MANUAL
+    r = bp.plan_row("A", ECO, REC, 10.0, live, 10.0, manual_gap=2.0)
+    assert r["action"] == bp.RAISE and r["new_price"] == 115.0

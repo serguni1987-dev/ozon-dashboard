@@ -26,18 +26,20 @@ def live_values(items):
         comm = item.get("commissions") or {}
         found = [float(comm[k]) for k in ("sales_percent_fbo", "sales_percent_fbs") if comm.get(k) is not None]
         out[offer] = {"price": _num(price.get("price")), "old_price": _num(price.get("old_price")),
-                      "min_price": _num(price.get("min_price")), "commission": max(found) if found else None}
+                      "min_price": _num(price.get("min_price")), "commission": max(found) if found else None,
+                      "index": str((item.get("price_indexes") or {}).get("color_index") or "")}
     return out
 
 
 def _row(offer, price, action, note="", **extra):
     row = {"offer_id": offer, "action": action, "price": price, "new_price": None, "change_pct": None,
-           "margin_now": None, "margin_new": None, "target_price": None, "note": note}
+           "margin_now": None, "margin_new": None, "target_price": None, "note": note,
+           "commission": None, "index": ""}
     row.update(extra)
     return row
 
 
-def plan_row(offer, eco, rec, overhead, live, margin):
+def plan_row(offer, eco, rec, overhead, live, margin, manual_gap=MANUAL_GAP):
     price = live.get("price") or 0.0
     if eco["cost_unit"] <= 0:
         return _row(offer, price, SKIP, "нет себестоимости")
@@ -49,11 +51,12 @@ def plan_row(offer, eco, rec, overhead, live, margin):
     rec = {**rec, "rates_pct": rec["rates_pct"] - rec["commission_pct"] + comm, "commission_pct": comm}
     card = price_card.sku_card(eco, rec, overhead, price, margin)
     target = card["target_price"]
-    extra = {"margin_now": round(card["margin_now"], 1), "target_price": target}
+    extra = {"margin_now": round(card["margin_now"], 1), "target_price": target,
+             "commission": comm, "index": live.get("index", "")}
     if target is None:
         return _row(offer, price, MANUAL, "цену под маржу получить нельзя", **extra)
     gap = target / price - 1
-    if gap > MANUAL_GAP:
+    if gap > manual_gap:
         return _row(offer, price, MANUAL, f"до цены под маржу +{gap * 100:.0f}%", **extra)
     new = card["next_price"]
     change = new / price - 1
