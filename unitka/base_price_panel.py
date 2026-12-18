@@ -74,6 +74,28 @@ def live_price(st, offer, db_price):
     return value, source
 
 
+def live_commission(st, offer):
+    """Комиссия Ozon по товару, % (максимум из FBO и FBS); None, если Ozon не ответил."""
+    cache = st.session_state.setdefault("bp_comm", {})
+    hit = cache.get(offer)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    value = None
+    try:
+        from .ozon_client import OzonClient
+        data = OzonClient()._post("/v5/product/info/prices",
+                                  {"filter": {"offer_id": [offer]}, "limit": 1, "cursor": ""})
+        for item in data.get("items") or []:
+            if item.get("offer_id") == offer:
+                comm = item.get("commissions") or {}
+                found = [float(comm[k]) for k in ("sales_percent_fbo", "sales_percent_fbs") if comm.get(k) is not None]
+                value = max(found) if found else None
+    except Exception:
+        value = None
+    cache[offer] = (time.time(), value)
+    return value
+
+
 def money(value):
     return f"{value:,.0f} ₽".replace(",", " ")
 
@@ -117,7 +139,13 @@ def render(config):
     if price <= 0:
         st.warning("Цену не удалось получить ни из Ozon, ни из базы.")
         return
-    st.caption(f"Цена {source}." + (f" Расчёт: {rec['basis']}." if rec.get("basis") else ""))
+    basis = rec.get("basis") or ""
+    comm = live_commission(st, offer)
+    if comm:
+        rec = {**rec, "rates_pct": rec["rates_pct"] - rec["commission_pct"] + comm, "commission_pct": comm}
+        basis = "; ".join(x for x in basis.split("; ") if x and "комиссия" not in x)
+    st.caption(f"Цена {source}." + (" Комиссия по товару из Ozon." if comm else "")
+               + (f" Расчёт: {basis}." if basis else ""))
     card = price_card.sku_card(eco, rec, data["overhead"], price, margin)
     one, two, three = st.columns(3)
     one.metric("Цена сейчас", money(price))
