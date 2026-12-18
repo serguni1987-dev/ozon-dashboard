@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 CONFIRM_PHRASE = "WRITE-MIN-PRICE"
 MAX_APPLY = 5
 MIN_SHARE = 0.5
+BATCH = 50
 
 
 def read_price_cards(client, offer_ids):
@@ -62,6 +63,22 @@ def build_apply_items(plan, cards, offers):
     return items, skipped
 
 
+def select_offers(plan, cards, scope):
+    """Offers to write: scope raise = only where an existing limit goes up; all = every change."""
+    chosen = []
+    for task in plan:
+        card = cards.get(task["offer_id"])
+        if card is None:
+            continue
+        now, new = card["min_price"], task["min_price"]
+        if new == now:
+            continue
+        raises = 0 < now < card["price"] and new > now
+        if scope == "all" or raises:
+            chosen.append(task["offer_id"])
+    return chosen
+
+
 def _load_floors():
     import gspread
     from google.oauth2.service_account import Credentials
@@ -92,14 +109,19 @@ def _load_floors():
     return floors, mapping, path.parent
 
 
-def run(offers, send):
+def run(offers, send, scope=None, expect=None):
     from .ozon_client import OzonClient
 
     floors, mapping, app_dir = _load_floors()
     client = OzonClient()
     cards = read_price_cards(client, list(mapping.values()))
     plan, _blocked = build_floor_plan(floors, mapping, {o: c["price"] for o, c in cards.items()})
+    if scope:
+        offers = select_offers(plan, cards, scope)
     items, skipped = build_apply_items(plan, cards, offers)
+    if expect is not None and len(items) != expect:
+        log.error("Plan has %s items to send, expected %s; nothing sent", len(items), expect)
+        return 1
     for offer, reason in skipped:
         log.warning("%s: skipped, %s", offer, reason)
     for item in items:
@@ -117,8 +139,15 @@ def run(offers, send):
     journal = folder / f"min_price_apply_{datetime.now():%Y%m%d_%H%M%S}.json"
     record = {"before": {i["offer_id"]: cards[i["offer_id"]] for i in items}, "payload": items}
     journal.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-    response = client.update_prices(items)
-    rows = response.get("result") if isinstance(response, dict) else None
+    response, rows = [], []
+    for start in range(0, len(items), BATCH):
+        part = client.update_prices(items[start:start + BATCH])
+        response.append(part)
+        chunk = part.get("result") if isinstance(part, dict) else None
+        if chunk is None:
+            rows = None
+            break
+        rows.extend(chunk)
     failed = [row for row in (rows or []) if not row.get("updated")]
     time.sleep(5)
     after = read_price_cards(client, [i["offer_id"] for i in items])
@@ -139,16 +168,23 @@ def run(offers, send):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--offers", required=True, help="Comma-separated offer_id list")
+    parser.add_argument("--offers", default="", help="Comma-separated offer_id list")
+    parser.add_argument("--scope", choices=["raise", "all"], help="Whole plan: raise = only limits that go up")
+    parser.add_argument("--expect", type=int, help="Required with --scope --apply: previewed number of items")
     parser.add_argument("--apply", action="store_true", help="Send to Ozon; needs --confirm")
     parser.add_argument("--confirm", default="", help=f"Must equal {CONFIRM_PHRASE} for --apply")
     args = parser.parse_args(argv)
     offers = list(dict.fromkeys(x.strip() for x in args.offers.split(",") if x.strip()))
-    if not offers or len(offers) > MAX_APPLY:
+    if args.scope:
+        if offers:
+            parser.error("--scope cannot be combined with --offers")
+        if args.apply and args.expect is None:
+            parser.error("--scope with --apply needs --expect N equal to the previewed count")
+    elif not offers or len(offers) > MAX_APPLY:
         parser.error(f"--offers needs 1..{MAX_APPLY} offer_id")
     if args.apply and args.confirm != CONFIRM_PHRASE:
         parser.error(f"--apply is BLOCKED without --confirm {CONFIRM_PHRASE}")
-    return run(offers, send=args.apply)
+    return run(offers, send=args.apply, scope=args.scope, expect=args.expect)
 
 
 if __name__ == "__main__":
