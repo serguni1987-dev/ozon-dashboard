@@ -172,7 +172,7 @@ def render_bulk(data):
         "Артикул": r["offer_id"], "Действие": ACTIONS[r["action"]], "Остаток, шт.": r["stock"],
         "Продано за год, шт.": r["units"], "Цена": r["price"], "Новая цена": r["new_price"],
         "Изменение, %": r["change_pct"], "Маржа сейчас, %": r["margin_now"], "Маржа после, %": r["margin_new"],
-        "Цена под маржу": r["target_price"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
+        "Цена под маржу": r["target_price"], "Цена в ноль": r["break_even"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
         "Примечание": r["note"],
     } for r in shown])
     st.dataframe(table, width="stretch", hide_index=True)

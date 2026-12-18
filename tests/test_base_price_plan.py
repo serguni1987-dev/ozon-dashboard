@@ -46,3 +46,5 @@ def test_manual_gap_is_adjustable():
     assert bp.plan_row("A", ECO, REC, 10.0, live, 10.0)["action"] == bp.MANUAL
     r = bp.plan_row("A", ECO, REC, 10.0, live, 10.0, manual_gap=2.0)
     assert r["action"] == bp.RAISE and r["new_price"] == 115.0
+def test_break_even_price_is_zero_margin_price():
+    assert row(220.0)["break_even"] == 200.0

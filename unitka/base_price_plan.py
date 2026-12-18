@@ -34,7 +34,7 @@ def live_values(items):
 def _row(offer, price, action, note="", **extra):
     row = {"offer_id": offer, "action": action, "price": price, "new_price": None, "change_pct": None,
            "margin_now": None, "margin_new": None, "target_price": None, "note": note,
-           "commission": None, "index": ""}
+           "commission": None, "index": "", "break_even": None}
     row.update(extra)
     return row
 
@@ -52,7 +52,9 @@ def plan_row(offer, eco, rec, overhead, live, margin, manual_gap=MANUAL_GAP):
     card = price_card.sku_card(eco, rec, overhead, price, margin)
     target = card["target_price"]
     extra = {"margin_now": round(card["margin_now"], 1), "target_price": target,
-             "commission": comm, "index": live.get("index", "")}
+             "commission": comm, "index": live.get("index", ""),
+             "break_even": price_card.price_for_margin(eco["cost_unit"], rec["fixed_unit"],
+                                                       rec["rates_pct"], overhead, 0.0)}
     if target is None:
         return _row(offer, price, MANUAL, "цену под маржу получить нельзя", **extra)
     gap = target / price - 1
