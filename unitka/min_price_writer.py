@@ -52,7 +52,7 @@ def build_apply_items(plan, cards, offers):
         price, old, minimum = card["price"], card["old_price"], task["min_price"]
         if not (float(price).is_integer() and float(old).is_integer()):
             skipped.append((offer, "price or old_price is not whole rubles"))
-        elif not minimum < price:
+        elif minimum > price or (minimum == price and not task.get("capped")):
             skipped.append((offer, "min_price is not below price"))
         elif minimum < price * MIN_SHARE:
             skipped.append((offer, "min_price is below 50% of price"))
@@ -116,6 +116,9 @@ def run(offers, send, scope=None, expect=None, include=None):
     client = OzonClient()
     cards = read_price_cards(client, list(mapping.values()))
     plan, _blocked = build_floor_plan(floors, mapping, {o: c["price"] for o, c in cards.items()})
+    have = {task["offer_id"] for task in plan}
+    plan = plan + [{"offer_id": o, "min_price": c["price"], "capped": True}
+                   for o, c in sorted(cards.items()) if o not in have]
     if scope:
         offers = select_offers(plan, cards, scope)
         if include:

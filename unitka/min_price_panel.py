@@ -128,7 +128,7 @@ def render(config):
         st.dataframe(pd.DataFrame([{"Артикул": r["offer"], "Цена": r["price"],
                                     "Порог сейчас": r["old_min"], "Порог новый": r["new"]} for r in rows]),
                      width="stretch", hide_index=True)
-    else:
+    elif not state["skipped"]:
         st.info("Пороги уже соответствуют марже, будет только продлён срок.")
     with st.expander("Подробности для разработчика"):
         st.code(state["writer_out"][-3000:] + "\n" + state["timer_out"][-2000:], language="text")
