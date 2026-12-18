@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from datetime import date, timedelta
 
-from . import price_card
+from . import base_price_plan, price_card
 
 DEFAULT_MARGIN = 15.0
 
@@ -96,6 +96,70 @@ def live_commission(st, offer):
     return value
 
 
+ACTIONS = {"raise": "Поднять", "lower": "Снизить", "keep": "Оставить",
+           "manual": "Решение менеджера", "skip": "Пропущено"}
+
+
+def build_plan(data, margin):
+    from .auto_repricer import _read_chunk
+    from .ozon_client import OzonClient
+
+    client = OzonClient()
+    offers = sorted(data["items"])
+    live = {}
+    for start in range(0, len(offers), 1000):
+        live.update(base_price_plan.live_values(_read_chunk(client, offers[start:start + 1000])))
+    rows = []
+    for offer in offers:
+        item = data["items"][offer]
+        if offer not in live:
+            rows.append(base_price_plan._row(offer, 0.0, base_price_plan.SKIP, "нет в ответе Ozon"))
+            continue
+        rows.append(base_price_plan.plan_row(offer, item["eco"], item["rec"], data["overhead"], live[offer], margin))
+    order = list(ACTIONS)
+    rows.sort(key=lambda r: (order.index(r["action"]), r["offer_id"]))
+    return rows
+
+
+def render_bulk(data):
+    from collections import Counter
+
+    import pandas as pd
+    import streamlit as st
+
+    st.subheader("Массовое обновление: просмотр")
+    st.caption("Только расчёт: цены и комиссии читаются из Ozon, в Ozon ничего не записывается.")
+    base = data["base"]
+    if base is None:
+        st.info("Укажите «Маржа базовой цены, %» в листе НАСТРОЙКИ и нажмите «Обновить данные».")
+        return
+    if st.button("Показать план для всех SKU"):
+        with st.spinner("Читаю цены и комиссии в Ozon, это 1-2 минуты..."):
+            try:
+                st.session_state["bp_plan"] = build_plan(data, base)
+            except Exception as exc:
+                st.session_state.pop("bp_plan", None)
+                st.error("Не удалось прочитать цены из Ozon. Сообщите разработчику.")
+                st.code(str(exc), language="text")
+                return
+    rows = st.session_state.get("bp_plan")
+    if not rows:
+        return
+    counts = Counter(r["action"] for r in rows)
+    for col, (key, label) in zip(st.columns(len(ACTIONS)), ACTIONS.items()):
+        col.metric(label, counts.get(key, 0))
+    choice = st.selectbox("Показать", ["Все"] + list(ACTIONS.values()))
+    shown = [r for r in rows if choice == "Все" or ACTIONS[r["action"]] == choice]
+    table = pd.DataFrame([{
+        "Артикул": r["offer_id"], "Действие": ACTIONS[r["action"]], "Цена": r["price"],
+        "Новая цена": r["new_price"], "Изменение, %": r["change_pct"], "Маржа сейчас, %": r["margin_now"],
+        "Маржа после, %": r["margin_new"], "Цена под маржу": r["target_price"], "Примечание": r["note"],
+    } for r in shown])
+    st.dataframe(table, width="stretch", hide_index=True)
+    st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
+                       "base_price_plan.csv", "text/csv")
+
+
 def money(value):
     return f"{value:,.0f} ₽".replace(",", " ")
 
@@ -121,6 +185,8 @@ def render(config):
     if base is None:
         st.info(f"В листе НАСТРОЙКИ нет строки «Маржа базовой цены, %». Для примера взято {DEFAULT_MARGIN:.0f} %.")
     st.caption(f"Общие расходы Ozon: {data['overhead']:.1f} % выручки. Цены из базы на {data['fetched'] or 'неизвестную дату'}.")
+    render_bulk(data)
+    st.divider()
     query = st.text_input("Артикул").strip()
     if not query:
         return
