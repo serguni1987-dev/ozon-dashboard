@@ -16,6 +16,7 @@ from google.oauth2.service_account import Credentials
 from unitka import checklist, config, freshness, today_view, upload_summary
 from unitka.readonly_db import open_readonly
 from unitka import refresh_sheets
+from unitka import min_price_panel
 from unitka.ai_sql_safety import get_schema, read_query
 
 st.set_page_config(page_title="Пульт Ozon AI", layout="wide")
@@ -237,9 +238,12 @@ def render_message(message):
 
 warm_up(MODEL)
 with st.sidebar:
-    page = st.radio("Раздел", ["Сегодня", "Чат с данными"], key="page")
+    page = st.radio("Раздел", ["Сегодня", "Ограничение в акциях", "Чат с данными"], key="page")
 if page == "Сегодня":
     render_today()
+    st.stop()
+if page == "Ограничение в акциях":
+    min_price_panel.render(config)
     st.stop()
 
 st.title("ИИ-Директор магазина VIVA HOME")
