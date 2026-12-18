@@ -109,6 +109,21 @@ def _load_floors():
     return floors, mapping, path.parent
 
 
+def cap_plan(plan, cards, floors, mapping):
+    """Tasks for offers outside the settable plan: keep a safe limit, otherwise cap it at the price."""
+    have = {task["offer_id"] for task in plan}
+    sku_of = {offer: sku for sku, offer in mapping.items()}
+    extra = []
+    for offer, card in sorted(cards.items()):
+        if offer in have:
+            continue
+        direct = _positive((floors.get(sku_of.get(offer)) or {}).get("min_direct"))
+        now = card["min_price"]
+        keep = 0 < now <= card["price"] and (direct is None or now >= direct)
+        extra.append({"offer_id": offer, "min_price": now if keep else card["price"], "capped": True})
+    return plan + extra
+
+
 def run(offers, send, scope=None, expect=None, include=None):
     from .ozon_client import OzonClient
 
@@ -116,9 +131,7 @@ def run(offers, send, scope=None, expect=None, include=None):
     client = OzonClient()
     cards = read_price_cards(client, list(mapping.values()))
     plan, _blocked = build_floor_plan(floors, mapping, {o: c["price"] for o, c in cards.items()})
-    have = {task["offer_id"] for task in plan}
-    plan = plan + [{"offer_id": o, "min_price": c["price"], "capped": True}
-                   for o, c in sorted(cards.items()) if o not in have]
+    plan = cap_plan(plan, cards, floors, mapping)
     if scope:
         offers = select_offers(plan, cards, scope)
         if include:
