@@ -1,6 +1,7 @@
 """Пульт: страница «Базовая цена». Карточка SKU: прибыль, маржа и цена под нужную маржу. Только чтение."""
 from __future__ import annotations
 
+import time
 from datetime import date, timedelta
 
 from . import price_card
@@ -17,7 +18,7 @@ def build_items(eco, floors):
             continue
         items[str(offer)] = {
             "eco": {"offer_id": str(offer), "cost_unit": float(s.get("cost_unit") or 0.0)},
-            "rec": {k: rec.get(k) for k in ("fixed_unit", "rates_pct", "commission_pct", "price", "status", "min_direct")},
+            "rec": {k: rec.get(k) for k in ("fixed_unit", "rates_pct", "commission_pct", "price", "status", "min_direct", "basis")},
         }
     return items
 
@@ -56,6 +57,23 @@ def load_data(config):
             "base": price_card.base_margin(grid=grid), "fetched": params.get("prices_fetched_at") or ""}
 
 
+def live_price(st, offer, db_price):
+    """Цена из Ozon (кэш в сессии 5 минут); при ошибке цена из базы."""
+    cache = st.session_state.setdefault("bp_prices", {})
+    hit = cache.get(offer)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1], hit[2]
+    try:
+        from .auto_repricer import get_real_prices
+        from .ozon_client import OzonClient
+        price = get_real_prices(OzonClient(), [offer]).get(offer)
+    except Exception:
+        price = None
+    value, source = (float(price), "из Ozon сейчас") if price else (float(db_price or 0.0), "из базы")
+    cache[offer] = (time.time(), value, source)
+    return value, source
+
+
 def money(value):
     return f"{value:,.0f} ₽".replace(",", " ")
 
@@ -92,13 +110,14 @@ def render(config):
     eco, rec = data["items"][offer]["eco"], data["items"][offer]["rec"]
     margin = st.number_input("Маржа для расчёта, %", min_value=0.0, max_value=89.0,
                              value=float(base if base is not None else DEFAULT_MARGIN), step=1.0)
-    price = rec["price"] or 0.0
     if eco["cost_unit"] <= 0:
         st.warning("У SKU нет себестоимости, расчёт невозможен.")
         return
+    price, source = live_price(st, offer, rec["price"])
     if price <= 0:
-        st.warning("У SKU нет текущей цены в базе.")
+        st.warning("Цену не удалось получить ни из Ozon, ни из базы.")
         return
+    st.caption(f"Цена {source}." + (f" Расчёт: {rec['basis']}." if rec.get("basis") else ""))
     card = price_card.sku_card(eco, rec, data["overhead"], price, margin)
     one, two, three = st.columns(3)
     one.metric("Цена сейчас", money(price))
