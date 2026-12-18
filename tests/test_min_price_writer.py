@@ -35,6 +35,6 @@ def test_writer_blocked_before_any_network(monkeypatch):
 
 def test_dry_run_is_default(monkeypatch):
     calls = []
-    monkeypatch.setattr(w, "run", lambda offers, send, scope=None, expect=None: calls.append((offers, send)) or 0)
+    monkeypatch.setattr(w, "run", lambda offers, send, scope=None, expect=None, **_: calls.append((offers, send)) or 0)
     assert w.main(["--offers", "A,B"]) == 0
     assert calls == [(["A", "B"], False)]

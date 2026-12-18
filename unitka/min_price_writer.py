@@ -109,7 +109,7 @@ def _load_floors():
     return floors, mapping, path.parent
 
 
-def run(offers, send, scope=None, expect=None):
+def run(offers, send, scope=None, expect=None, include=None):
     from .ozon_client import OzonClient
 
     floors, mapping, app_dir = _load_floors()
@@ -118,6 +118,8 @@ def run(offers, send, scope=None, expect=None):
     plan, _blocked = build_floor_plan(floors, mapping, {o: c["price"] for o, c in cards.items()})
     if scope:
         offers = select_offers(plan, cards, scope)
+        if include:
+            offers = list(dict.fromkeys(offers + [o for o in include if o in cards]))
     items, skipped = build_apply_items(plan, cards, offers)
     if expect is not None and len(items) != expect:
         log.error("Plan has %s items to send, expected %s; nothing sent", len(items), expect)
@@ -171,6 +173,7 @@ def main(argv=None):
     parser.add_argument("--offers", default="", help="Comma-separated offer_id list")
     parser.add_argument("--scope", choices=["raise", "all"], help="Whole plan: raise = only limits that go up")
     parser.add_argument("--expect", type=int, help="Required with --scope --apply: previewed number of items")
+    parser.add_argument("--include-file", help="JSON list of offer_ids to rewrite even if the limit is unchanged")
     parser.add_argument("--apply", action="store_true", help="Send to Ozon; needs --confirm")
     parser.add_argument("--confirm", default="", help=f"Must equal {CONFIRM_PHRASE} for --apply")
     args = parser.parse_args(argv)
@@ -184,7 +187,12 @@ def main(argv=None):
         parser.error(f"--offers needs 1..{MAX_APPLY} offer_id")
     if args.apply and args.confirm != CONFIRM_PHRASE:
         parser.error(f"--apply is BLOCKED without --confirm {CONFIRM_PHRASE}")
-    return run(offers, send=args.apply, scope=args.scope, expect=args.expect)
+    include = None
+    if args.include_file:
+        if not args.scope:
+            parser.error("--include-file needs --scope")
+        include = json.loads(Path(args.include_file).read_text(encoding="utf-8"))
+    return run(offers, send=args.apply, scope=args.scope, expect=args.expect, include=include)
 
 
 if __name__ == "__main__":

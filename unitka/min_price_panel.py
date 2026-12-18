@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 WRITER = "unitka.min_price_writer"
 TIMER = "unitka.min_price_timer"
@@ -42,18 +43,24 @@ def soonest(timer_output):
 
 
 def preview(cwd):
-    rc, out = run_module(WRITER, ["--scope", "all"], cwd)
+    folder = Path(cwd) / "_logs"
+    folder.mkdir(exist_ok=True)
+    inactive = folder / "min_price_inactive.json"
+    inactive.unlink(missing_ok=True)
+    trc, tout = run_module(TIMER, ["--renew-within", RENEW_DAYS, "--inactive-out", str(inactive)], cwd)
+    include = ["--include-file", str(inactive)] if trc == 0 and inactive.exists() else []
+    rc, out = run_module(WRITER, ["--scope", "all", *include], cwd)
     rows, skipped = parse_preview(out)
-    trc, tout = run_module(TIMER, ["--renew-within", RENEW_DAYS], cwd)
     return {"rows": rows, "skipped": skipped, "writer_ok": rc == 0 or "Nothing to send" in out,
-            "writer_out": out, "timer_ok": trc == 0, "timer_out": tout, "at": time.time()}
+            "writer_out": out, "timer_ok": trc == 0, "timer_out": tout, "include": include,
+            "at": time.time()}
 
 
 def apply(state, cwd):
     steps = []
     if state["rows"]:
         rc, out = run_module(WRITER, ["--scope", "all", "--apply", "--confirm", WRITE_CONFIRM,
-                                      "--expect", str(len(state["rows"]))], cwd)
+                                      "--expect", str(len(state["rows"])), *state.get("include", [])], cwd)
         steps.append(("Запись порогов", rc, out))
         if rc != 0:
             return steps

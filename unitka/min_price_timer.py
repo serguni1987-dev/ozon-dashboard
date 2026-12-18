@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from .min_price_writer import _load_floors
 
@@ -67,7 +68,7 @@ def classify(found, statuses, days, now):
     return groups
 
 
-def run(days, send):
+def run(days, send, inactive_out=None):
     from .ozon_client import OzonClient
 
     _floors, mapping, app_dir = _load_floors()
@@ -81,6 +82,8 @@ def run(days, send):
         log.info("Soonest expiry: %s until %s", offer, expired)
     for offer, _pid, _expired in groups["inactive"]:
         log.warning("%s: min price timer is inactive; rewrite the limit with min_price_writer", offer)
+    if inactive_out:
+        Path(inactive_out).write_text(json.dumps([o for o, _p, _e in groups["inactive"]]), encoding="utf-8")
     if not send:
         log.info("Dry run: renewal requests sent: 0")
         return 0
@@ -113,12 +116,13 @@ def main(argv=None):
     parser.add_argument("--renew-within", type=int, default=7, help="Renew timers expiring within N days")
     parser.add_argument("--apply", action="store_true", help="Send renewals; needs --confirm")
     parser.add_argument("--confirm", default="", help=f"Must equal {CONFIRM_PHRASE} for --apply")
+    parser.add_argument("--inactive-out", help="Write inactive offer_ids to this JSON file")
     args = parser.parse_args(argv)
     if not 1 <= args.renew_within <= 31:
         parser.error("--renew-within must be 1..31")
     if args.apply and args.confirm != CONFIRM_PHRASE:
         parser.error(f"--apply is BLOCKED without --confirm {CONFIRM_PHRASE}")
-    return run(args.renew_within, args.apply)
+    return run(args.renew_within, args.apply, args.inactive_out)
 
 
 if __name__ == "__main__":
