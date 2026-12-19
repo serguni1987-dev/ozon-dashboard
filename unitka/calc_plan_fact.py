@@ -192,8 +192,11 @@ def calc_fact(month_str):
             SELECT COALESCE(SUM(
                 CASE WHEN a.sale_price > 0 THEN 1 WHEN a.sale_price < 0 THEN -1 ELSE 0 END
                 * COALESCE((SELECT h.cost_price FROM product_cost_history h
-                            WHERE h.sku = a.sku
-                            ORDER BY h.date_from DESC LIMIT 1), 0)), 0)
+                            WHERE h.sku = a.sku AND h.date_from <= substr(a.date, 1, 10)
+                            ORDER BY h.date_from DESC LIMIT 1),
+                           (SELECT h2.cost_price FROM product_cost_history h2
+                            WHERE h2.sku = a.sku
+                            ORDER BY h2.date_from ASC LIMIT 1), 0)), 0)
             FROM accruals a
             WHERE a.accrued_category = 'POSTING' AND a.date >= ? AND a.date < ? AND a.sku IN ({placeholders})
         """, (d_from, d_to, *skus_list))
