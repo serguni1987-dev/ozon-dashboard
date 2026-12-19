@@ -34,9 +34,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import defaultdict
+from datetime import date
 
+from . import cost_asof
 from .finance_core import (
-    DEFAULT_TAX_RATE_PCT, REGIME_DR, _COST_LATEST, _month_bounds, ozon_pnl,
+    DEFAULT_TAX_RATE_PCT, REGIME_DR, _month_bounds, ozon_pnl,
 )
 
 log = logging.getLogger(__name__)
@@ -88,6 +91,8 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
     (общие расходы Ozon = всё удержанное минус комиссия и услуги со SKU).
     """
     skus: dict = {}
+    steps = cost_asof.load_steps(cur)
+    cogs_by_sku = defaultdict(float)
 
     def get(sku):
         try:
@@ -118,8 +123,11 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
                 j = {}
             dc = _commission_block(j, "delivery_commission")
             rc = _commission_block(j, "return_commission")
-            s["delivered"] += _f(dc.get("quantity")) if dc else _f(qty)
-            s["returned"] += _f(rc.get("quantity"))
+            d_qty = _f(dc.get("quantity")) if dc else _f(qty)
+            r_qty = _f(rc.get("quantity"))
+            s["delivered"] += d_qty
+            s["returned"] += r_qty
+            cogs_by_sku[s["sku"]] += (d_qty - r_qty) * cost_asof.cost_on(steps, s["sku"], cost_asof.month_end(month))
             s["income"] += sum(_f(dc.get(k)) for k in money_keys) - sum(_f(rc.get(k)) for k in money_keys)
             s["commission"] += _f(dc.get("standard_fee")) - _f(rc.get("standard_fee"))
 
@@ -131,10 +139,13 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
         if not row["sale_price"] and not row["bonus"] and not row["coinvestment"] and not row["sale_commission"]:
             continue
         s = get(row["sku"])
+        unit_cost = cost_asof.cost_on(steps, s["sku"], row["date"])
         if row["sale_price"] > 0:
             s["delivered"] += row["quantity"]
+            cogs_by_sku[s["sku"]] += row["quantity"] * unit_cost
         elif row["sale_price"] < 0:
             s["returned"] += row["quantity"]
+            cogs_by_sku[s["sku"]] -= row["quantity"] * unit_cost
         s["income"] += row["sale_price"] + row["bonus"] + row["coinvestment"]
         s["commission"] -= row["sale_commission"]
 
@@ -149,13 +160,8 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
         s[key] += -_f(amount)                 # расход хранится со знаком минус
 
     # --- 4. Себестоимость, артикулы, остатки ---
-    cur.execute(_COST_LATEST)
-    cost = {}
-    for sku, price in cur.fetchall():
-        try:
-            cost[int(sku)] = _f(price)
-        except (TypeError, ValueError):
-            cost[sku] = _f(price)
+    today_iso = date.today().isoformat()
+    cost = {k: cost_asof.cost_on(steps, k, today_iso) for k in steps}
     offers = {}
     try:
         cur.execute("SELECT sku, offer_id, name FROM products WHERE offer_id IS NOT NULL AND offer_id != ''")
@@ -185,7 +191,7 @@ def sku_economics(cur, date_from: str, date_to: str) -> dict:
     for sku, s in skus.items():
         s["units"] = s["delivered"] - s["returned"]
         s["cost_unit"] = cost.get(sku, 0.0)
-        s["cogs"] = s["units"] * s["cost_unit"]
+        s["cogs"] = cogs_by_sku.get(sku, 0.0)
         s["stock"] = stock.get(sku, 0)
         s["cost_missing"] = s["cost_unit"] <= 0 and (s["units"] != 0 or s["income"] != 0)
         if sku in offers:

@@ -48,7 +48,6 @@ def prepare_rows(eco):
         _match(s["units"], s["delivered"] - s["returned"], f"{sku}.units")
         if (s["delivered"] != 0 or s["returned"] != 0) and s["cost_unit"] <= 0:
             raise ValueError(f"Missing positive cost: SKU {sku}")
-        _match(s["cogs"], s["units"] * s["cost_unit"], f"{sku}.cogs")
         services = s["svc_fixed"] + s["svc_pct"]
         profit = s["income"] - s["commission"] - services - s["overhead"] - s["cogs"]
         _match(profit, s["profit"], f"{sku}.profit")
