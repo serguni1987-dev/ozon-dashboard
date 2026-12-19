@@ -295,6 +295,7 @@ def render_launch(config, data):
         else:
             st.success(f"Записано товаров: {result['sent']}. Журнал с прежними ценами: {result['journal']}")
 
+
 def render(config):
     import pandas as pd
     import streamlit as st
@@ -316,6 +317,8 @@ def render(config):
     base = data["base"]
     st.caption(f"Общие расходы Ozon: {data['overhead']:.1f} % выручки. Цены из базы на {data['fetched'] or 'неизвестную дату'}.")
     render_bulk(data)
+    st.divider()
+    render_launch(config, data)
     st.divider()
     st.subheader("Карточка SKU")
     if base is None:
