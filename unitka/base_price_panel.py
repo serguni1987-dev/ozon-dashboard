@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from datetime import date, timedelta
 
-from . import base_price_plan, price_card
+from . import base_price_apply, base_price_plan, price_card
 
 DEFAULT_MARGIN = 15.0
 ACTIONS = {"raise": "Поднять", "lower": "Снизить", "keep": "Оставить",
@@ -58,7 +58,9 @@ def load_data(config):
         conn.close()
     params = eco["totals"]["price_params"]
     return {"items": build_items(eco, floors), "overhead": float(params["overhead_pct"]),
-            "base": price_card.base_margin(grid=grid), "fetched": params.get("prices_fetched_at") or ""}
+            "base": price_card.base_margin(grid=grid), "fetched": params.get("prices_fetched_at") or "",
+            "other_pct": float(params["other_pct"]) + float(params["tax_pct"]),
+            "floor": params.get("floor_margin_pct")}
 
 
 def live_price(st, offer, db_price):
@@ -179,6 +181,119 @@ def render_bulk(data):
     st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
                        "base_price_plan.csv", "text/csv")
 
+
+LAUNCH_ACTIONS = {"update": "Записать", "keep": "Без изменений", "skip": "Пропущено"}
+
+
+def render_launch(config, data):
+    from collections import Counter
+    from datetime import date
+    from pathlib import Path
+
+    import pandas as pd
+    import streamlit as st
+
+    st.subheader("Первый запуск: базовые цены от себестоимости costs_all.csv")
+    st.caption("Цена считается по себестоимости из costs_all.csv, комиссии и логистике каждого товара из Ozon. "
+               "Шаг 1 только считает, шаг 2 записывает цену, зачёркнутую цену и ограничение для акций.")
+    margin, floor = data["base"], data.get("floor")
+    if margin is None or floor is None:
+        st.info("В листе НАСТРОЙКИ нужны строки «Маржа базовой цены, %» и «Маржа нижнего порога, %».")
+        return
+    today = date.today().isoformat()
+    try:
+        costs = base_price_apply.parse_costs_csv(Path(config.COSTS_CSV).read_bytes().decode("utf-8-sig"), today)
+        db_costs = base_price_apply.read_db_costs(config.DB_PATH, today)
+    except Exception as exc:
+        st.error("Не удалось прочитать себестоимость.")
+        st.code(str(exc), language="text")
+        return
+    stale = base_price_apply.stale_costs(costs, db_costs)
+    st.caption(f"Себестоимость из costs_all.csv: артикулов {len(costs)}.")
+    if stale:
+        st.warning(f"В базе Пульта себестоимость отличается от costs_all.csv у {len(stale)} артикулов. "
+                   "Выполните load_costs и обновите страницу. Запись цен заблокирована.")
+    upload = st.file_uploader("Файл остатков поставщика (CSV), по желанию: остатки и маржа при опте",
+                              type=["csv"], key="bp_supplier")
+    supplier = None
+    if upload is not None:
+        try:
+            supplier = base_price_apply.parse_supplier_csv(upload.getvalue())
+            st.caption(f"В файле поставщика позиций: {len(supplier)}.")
+        except Exception as exc:
+            st.error("Не удалось прочитать файл поставщика.")
+            st.code(str(exc), language="text")
+            return
+    ship = st.number_input("Доставка и упаковка при розничной закупке, ₽ (для сверки с поставщиком)",
+                           min_value=0.0, max_value=5000.0, value=365.0, step=5.0)
+    discount = st.number_input("Скидка при оптовой закупке, % (для колонки маржи при опте)",
+                               min_value=0.0, max_value=50.0, value=10.0, step=1.0)
+    only_stock = st.checkbox("Только товары с остатком у поставщика", value=False, disabled=supplier is None)
+    params = {"margin": float(margin), "floor_margin": float(floor), "other_pct": data["other_pct"],
+              "overhead_pct": data["overhead"], "wholesale_pct": float(discount), "ship": float(ship),
+              "only_stock": bool(only_stock and supplier is not None), "supplier": supplier is not None}
+    if st.button("1. Показать, что изменится", key="bp_launch_preview"):
+        st.session_state.pop("bp_launch", None)
+        st.session_state["bp_launch_agree"] = False
+        with st.spinner("Читаю цены, комиссии и логистику в Ozon, это 1-2 минуты..."):
+            try:
+                from .ozon_client import OzonClient
+                live = base_price_apply.read_cards(OzonClient(), sorted(costs))
+                rows = base_price_apply.build_plan(live, costs, params, supplier, params["only_stock"])
+                st.session_state["bp_launch"] = {"rows": rows, "live": live, "params": params, "at": time.time()}
+            except Exception as exc:
+                st.error("Не удалось подготовить список. Сообщите разработчику.")
+                st.code(str(exc), language="text")
+                return
+    state = st.session_state.get("bp_launch")
+    if not state:
+        return
+    rows = state["rows"]
+    counts = Counter(r["action"] for r in rows)
+    for col, (key, label) in zip(st.columns(3), LAUNCH_ACTIONS.items()):
+        col.metric(label, counts.get(key, 0))
+    table = pd.DataFrame([{
+        "Артикул": r["offer_id"], "Действие": LAUNCH_ACTIONS[r["action"]], "Себестоимость": r["cost"],
+        "Остаток у поставщика": r["stock"], "Поставщик + доставка": r["supplier_retail"],
+        "Расхождение с поставщиком": r["supplier_diff"], "Цена сейчас": r["price"], "Новая цена": r["new_price"],
+        "Изменение, %": r["change_pct"], "Маржа сейчас, %": r["margin_now"], "Маржа после, %": r["margin_new"],
+        "Маржа после при опте, %": r["margin_wholesale"], "Зачёркнутая сейчас": r["old_price"],
+        "Новая зачёркнутая": r["new_old_price"], "Ограничение сейчас": r["limit"],
+        "Новое ограничение": r["new_limit"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
+        "Примечание": r["note"],
+    } for r in rows])
+    st.dataframe(table, width="stretch", hide_index=True)
+    st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
+                       "base_price_launch.csv", "text/csv")
+    items = [r["item"] for r in rows if r["item"]]
+    fresh = time.time() - state["at"] < 1800
+    same = state["params"] == params
+    if not fresh:
+        st.warning("Список устарел, нажмите «Показать, что изменится» ещё раз.")
+    elif not same:
+        st.warning("Настройки изменились, нажмите «Показать, что изменится» ещё раз.")
+    count = int(st.number_input("Сколько товаров записать (0 = все)", min_value=0, max_value=5000, value=5, step=1,
+                                key="bp_launch_n"))
+    chosen = items[:count] if count else items
+    st.caption(f"К записи сейчас: {len(chosen)} из {len(items)}.")
+    agree = st.checkbox("Я проверил список, записать цены в Ozon", key="bp_launch_agree")
+    if st.button("2. Записать в Ozon", disabled=not chosen or not fresh or not same or not agree or bool(stale)):
+        with st.spinner("Записываю в Ozon..."):
+            from .ozon_client import OzonClient
+            before = {i["offer_id"]: state["live"][i["offer_id"]] for i in chosen}
+            result = base_price_apply.write_prices(OzonClient(), chosen, before,
+                                                   Path(config.DB_PATH).resolve().parent / "logs")
+        st.session_state.pop("bp_launch", None)
+        if result["aborted"]:
+            st.error(f"Цены в Ozon изменились после просмотра ({len(result['aborted'])} товаров). "
+                     "Запись не выполнена, нажмите «Показать, что изменится» ещё раз.")
+        elif result["failed"] or result["problems"]:
+            st.error(f"Записано {result['sent']}, отклонено Ozon: {len(result['failed'])}, "
+                     f"не совпало после проверки: {len(result['problems'])}.")
+            st.code(str(result["failed"][:5]), language="text")
+            st.code(str(result["problems"][:20]), language="text")
+        else:
+            st.success(f"Записано товаров: {result['sent']}. Журнал с прежними ценами: {result['journal']}")
 
 def render(config):
     import pandas as pd
