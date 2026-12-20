@@ -135,6 +135,7 @@ def build_rows(pairs, offers, econ=None, stocks=None):
             "action_id": int(action["id"]), "action": action.get("title") or "", "type": action.get("action_type") or "",
             "add_mode": product.get("add_mode") or "", "offer_id": offer, "product_id": pid,
             "base_price": price, "action_price": act, "max_action_price": money(product.get("max_action_price")),
+            "discount_pct": round((1 - act / price) * 100.0, 1) if price > 0 and act > 0 else 0.0,
             "limit": limit, "site_price": site, "below_limit": bool(act and limit and act < limit),
             "cost": e.get("cost") if e else None, "profit": profit, "loss": profit is not None and profit < 0,
             "ozon_stock": (stocks or {}).get(offer) if stocks is not None else None,
@@ -146,13 +147,13 @@ def build_rows(pairs, offers, econ=None, stocks=None):
 
 
 def pick(rows, action_ids=None, scope=SCOPE_PROBLEM, only_stock=False, count=0):
-    """Что убирать. «Все товары акции» требует явно выбранных акций."""
+    """Что убирать. «Проблемные» — со скидкой в акции и ниже ограничения или в убыток; «Все» требует выбранных акций."""
     ids = set(action_ids or [])
     if scope == SCOPE_ALL and not ids:
         return []
     chosen = [r for r in rows if not ids or r["action_id"] in ids]
     if scope == SCOPE_PROBLEM:
-        chosen = [r for r in chosen if r["below_limit"] or r["loss"]]
+        chosen = [r for r in chosen if r["discount_pct"] > 0 and (r["below_limit"] or r["loss"])]
     if only_stock:
         chosen = [r for r in chosen if (r.get("ozon_stock") or 0) > 0]
     return chosen[:count] if count else chosen

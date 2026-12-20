@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import actions_apply
 
-SCOPES = {actions_apply.SCOPE_PROBLEM: "Только проблемные: цена в акции ниже ограничения или убыточные",
+SCOPES = {actions_apply.SCOPE_PROBLEM: "Только проблемные: в акции дешевле базовой цены и ниже ограничения или в убыток",
           actions_apply.SCOPE_ALL: "Все товары выбранных акций"}
 
 
@@ -80,7 +80,8 @@ def render(config):
     four.metric("С остатком на Ozon", sum((r["ozon_stock"] or 0) > 0 for r in shown))
     table = pd.DataFrame([{
         "Акция": r["action"], "Тип": r["type"], "Режим": r["add_mode"], "Артикул": r["offer_id"],
-        "Базовая цена": r["base_price"], "Цена в акции": r["action_price"], "Ограничение": r["limit"],
+        "Базовая цена": r["base_price"], "Цена в акции": r["action_price"], "Скидка в акции, %": r["discount_pct"],
+        "Ограничение": r["limit"],
         "Ниже ограничения": "да" if r["below_limit"] else "", "Себестоимость": r["cost"],
         "Прибыль на штуку (оценка)": r["profit"], "Остаток на Ozon": r["ozon_stock"],
         "Акция до": r["end"][:10],
@@ -114,7 +115,9 @@ def render(config):
                      f"осталось в акциях {len(result['still_in'])}, отклонено Ozon {len(result['rejected'])}.")
             st.code("\n".join(result["errors"][:5]) or "-", language="text")
             st.code(str(result["rejected"][:10]), language="text")
-            st.code(", ".join(r["offer_id"] for r in result["still_in"][:30]) or "-", language="text")
+            st.write("Убраны: " + (", ".join(sorted({r["offer_id"] for r in result["removed"]})) or "-"))
+            st.code("Остались в акциях: " + (", ".join(r["offer_id"] for r in result["still_in"][:30]) or "-"), language="text")
             st.caption(f"Журнал: {result['journal']}")
         else:
-            st.success(f"Убрано товаров: {len(result['removed'])}. Журнал: {result['journal']}")
+            names = ", ".join(sorted({r["offer_id"] or str(r["product_id"]) for r in result["removed"]}))
+            st.success(f"Убрано товаров: {len(result['removed'])}. Артикулы: {names}. Журнал: {result['journal']}")

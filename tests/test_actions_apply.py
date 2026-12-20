@@ -59,16 +59,17 @@ def test_build_rows_estimates_profit_and_flags_below_limit():
     econ = {"OCP00224": {"cost": 6284.0, "fixed": 529.01, "rates": 70.7}}
     rows = aa.build_rows([(action, prod(725406360))], {725406360: "OCP00224"}, econ, {"OCP00224": 0})
     row = rows[0]
-    assert row["profit"] == -3971.0 and row["loss"] and row["below_limit"]
+    assert row["profit"] == -3971.0 and row["loss"] and row["below_limit"] and row["discount_pct"] == 73.3
     assert row["ozon_stock"] == 0 and row["auto_add_dates"] == ["2027-01-01T00:00:00Z"]
     no_econ = aa.build_rows([(action, prod(1, action=30000))], {1: "X"}, {}, None)[0]
     assert no_econ["profit"] is None and not no_econ["below_limit"] and no_econ["ozon_stock"] is None
 
 
 def test_pick_scopes_and_count():
-    rows = [{"action_id": 1, "below_limit": True, "loss": False, "ozon_stock": 0},
-            {"action_id": 1, "below_limit": False, "loss": False, "ozon_stock": 2},
-            {"action_id": 2, "below_limit": False, "loss": True, "ozon_stock": 1}]
+    rows = [{"action_id": 1, "below_limit": True, "loss": False, "ozon_stock": 0, "discount_pct": 70.0},
+            {"action_id": 1, "below_limit": False, "loss": False, "ozon_stock": 2, "discount_pct": 5.0},
+            {"action_id": 2, "below_limit": False, "loss": True, "ozon_stock": 1, "discount_pct": 20.0},
+            {"action_id": 2, "below_limit": True, "loss": True, "ozon_stock": 1, "discount_pct": 0.0}]
     assert len(aa.pick(rows)) == 2
     assert aa.pick(rows, scope=aa.SCOPE_ALL) == []
     assert len(aa.pick(rows, [1], aa.SCOPE_ALL)) == 2
