@@ -46,8 +46,19 @@ def load_data(config):
 
     creds = Credentials.from_service_account_file(
         str(config.CREDENTIALS), scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
-    sheet = gspread.authorize(creds).open_by_key(config.SHEET_ID)
-    grid = settings.read_grid(sheet)
+    import time
+    client = gspread.authorize(creds)
+    client.set_timeout((10, 60))
+    sheet = grid = None
+    for attempt in range(3):
+        try:
+            sheet = client.open_by_key(config.SHEET_ID)
+            grid = settings.read_grid(sheet)
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(3 * (attempt + 1))
     today = date.today()
     conn = open_readonly()
     try:
