@@ -133,9 +133,10 @@ def live_card(item):
     pcts = [float(comm[k]) for k in ("sales_percent_fbo", "sales_percent_fbs") if comm.get(k) is not None]
     move = max(_num(comm.get("fbo_direct_flow_trans_max_amount")), _num(comm.get("fbs_direct_flow_trans_max_amount")))
     last = max(_num(comm.get("fbo_deliv_to_customer_amount")), _num(comm.get("fbs_deliv_to_customer_amount")))
+    move_min = max(_num(comm.get("fbo_direct_flow_trans_min_amount")), _num(comm.get("fbs_direct_flow_trans_min_amount")))
     return {"price": _num(price.get("price")), "old_price": _num(price.get("old_price")),
             "min_price": _num(price.get("min_price")), "commission": max(pcts) if pcts else None,
-            "logistics": move + last, "index": str((item.get("price_indexes") or {}).get("color_index") or "")}
+            "logistics": move + last, "logistics_min": move_min + last, "index": str((item.get("price_indexes") or {}).get("color_index") or "")}
 
 
 def read_cards(client, offers):
@@ -152,7 +153,7 @@ def read_cards(client, offers):
     return cards
 
 
-def plan_item(offer, live, costs, params, supplier=None):
+def plan_item(offer, live, costs, params, supplier=None, fixed=None):
     price, old = live.get("price") or 0.0, live.get("old_price") or 0.0
     sup = (supplier or {}).get(offer)
     rec = costs.get(offer)
@@ -169,14 +170,16 @@ def plan_item(offer, live, costs, params, supplier=None):
     cost = rec["cost"]
     if row["supplier_retail"] is not None:
         row["supplier_diff"] = round(cost - row["supplier_retail"], 2)
-    comm, logistics = live.get("commission"), live.get("logistics") or 0.0
+    comm = live.get("commission")
+    fixed_val = (fixed or {}).get(offer)
+    logistics = fixed_val if fixed_val is not None else (live.get("logistics") or 0.0)
     if price <= 0:
         row["note"] = "нет цены в Ozon"
         return row
     if comm is None:
         row["note"] = "Ozon не вернул комиссию"
         return row
-    if logistics <= 0:
+    if fixed_val is None and logistics <= 0:
         row["note"] = "Ozon не вернул логистику"
         return row
     rates = comm + params["other_pct"] + params["overhead_pct"]
@@ -210,13 +213,13 @@ def plan_item(offer, live, costs, params, supplier=None):
     return row
 
 
-def build_plan(live_map, costs, params, supplier=None, only_stock=False):
+def build_plan(live_map, costs, params, supplier=None, only_stock=False, fixed=None):
     rows = []
     for offer in sorted(live_map):
         sup = (supplier or {}).get(offer)
         if only_stock and (sup is None or sup["amount"] <= 0):
             continue
-        rows.append(plan_item(offer, live_map[offer], costs, params, supplier))
+        rows.append(plan_item(offer, live_map[offer], costs, params, supplier, fixed))
     rows.sort(key=lambda r: (ORDER.index(r["action"]), r["offer_id"]))
     return rows
 
