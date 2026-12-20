@@ -1,0 +1,120 @@
+"""Пульт: страница «Акции Ozon». Товары в акциях, цена участия против ограничения, вывод из акций с журналом."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from . import actions_apply
+
+SCOPES = {actions_apply.SCOPE_PROBLEM: "Только проблемные: цена в акции ниже ограничения или убыточные",
+          actions_apply.SCOPE_ALL: "Все товары выбранных акций"}
+
+
+def econ_from_data(data):
+    """{артикул: {cost, fixed, rates}} из данных страницы «Базовая цена» для оценки прибыли по цене в акции."""
+    econ = {}
+    for offer, item in ((data or {}).get("items") or {}).items():
+        eco, rec = item.get("eco") or {}, item.get("rec") or {}
+        cost, rates = eco.get("cost_unit"), rec.get("rates_pct")
+        if not cost or rates is None:
+            continue
+        econ[str(offer)] = {"cost": float(cost), "fixed": float(rec.get("fixed_unit") or 0.0),
+                            "rates": float(rates) + float((data or {}).get("overhead") or 0.0)}
+    return econ
+
+
+def read_state(config):
+    """Читает акции, артикулы и остатки Ozon. Экономика берётся из «Базовой цены», если она доступна."""
+    import streamlit as st
+
+    from .ozon_client import OzonClient
+
+    client = OzonClient()
+    pairs = actions_apply.read_participation(client)
+    offers = actions_apply.offers_by_pid(client, [p["id"] for _, p in pairs])
+    stocks = actions_apply.ozon_stocks(client, offers.values())
+    data = st.session_state.get("bp_data")
+    if data is None:
+        try:
+            from . import base_price_panel
+            data = base_price_panel.load_data(config)
+            st.session_state["bp_data"] = data
+        except Exception:
+            data = None
+    econ = econ_from_data(data)
+    return {"rows": actions_apply.build_rows(pairs, offers, econ, stocks), "at": time.time(), "econ": bool(econ)}
+
+
+def render(config):
+    import pandas as pd
+    import streamlit as st
+
+    st.title("Акции Ozon")
+    st.write("Товары в акциях: цена участия против вашего ограничения, оценка прибыли и остаток на Ozon. "
+             "Ниже можно вывести товары из акций. Сначала читается состояние, затем отдельный шаг записи.")
+    if st.button("Прочитать акции из Ozon", key="ac_read"):
+        st.session_state.pop("ac_state", None)
+        st.session_state["ac_agree"] = False
+        with st.spinner("Читаю акции, товары и остатки в Ozon, это 1-3 минуты..."):
+            try:
+                st.session_state["ac_state"] = read_state(config)
+            except Exception as exc:
+                st.error("Не удалось прочитать акции. Сообщите разработчику.")
+                st.code(str(exc), language="text")
+                return
+    state = st.session_state.get("ac_state")
+    if not state:
+        return
+    rows = state["rows"]
+    if not state["econ"]:
+        st.warning("Оценка прибыли недоступна: не удалось прочитать экономику товаров. Откройте «Базовая цена» и повторите.")
+    titles = {r["action_id"]: f"{r['action']} ({r['type']})" for r in rows}
+    chosen_ids = st.multiselect("Акции", list(titles), format_func=lambda i: titles[i], key="ac_actions")
+    only_stock = st.checkbox("Только товары с остатком на Ozon", key="ac_stock")
+    shown = [r for r in rows if (not chosen_ids or r["action_id"] in chosen_ids)
+             and (not only_stock or (r["ozon_stock"] or 0) > 0)]
+    one, two, three, four = st.columns(4)
+    one.metric("Строк в акциях", len(shown))
+    two.metric("Ниже ограничения", sum(r["below_limit"] for r in shown))
+    three.metric("Убыточных (оценка)", sum(r["loss"] for r in shown))
+    four.metric("С остатком на Ozon", sum((r["ozon_stock"] or 0) > 0 for r in shown))
+    table = pd.DataFrame([{
+        "Акция": r["action"], "Тип": r["type"], "Режим": r["add_mode"], "Артикул": r["offer_id"],
+        "Базовая цена": r["base_price"], "Цена в акции": r["action_price"], "Ограничение": r["limit"],
+        "Ниже ограничения": "да" if r["below_limit"] else "", "Себестоимость": r["cost"],
+        "Прибыль на штуку (оценка)": r["profit"], "Остаток на Ozon": r["ozon_stock"],
+        "Акция до": r["end"][:10],
+    } for r in shown])
+    st.dataframe(table, width="stretch", hide_index=True)
+    st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
+                       "actions_overview.csv", "text/csv")
+
+    st.subheader("Убрать из акций")
+    scope_key = st.radio("Что убирать", list(SCOPES), format_func=lambda k: SCOPES[k], key="ac_scope")
+    if scope_key == actions_apply.SCOPE_ALL and not chosen_ids:
+        st.info("Для режима «Все товары» выберите акции в списке выше.")
+    count = int(st.number_input("Сколько товаров убрать (0 = все подходящие)", min_value=0, max_value=5000,
+                                value=5, step=1, key="ac_n"))
+    chosen = actions_apply.pick(rows, chosen_ids, scope_key, only_stock, count)
+    st.caption(f"К выводу из акций сейчас: {len(chosen)} товаров в {len({r['action_id'] for r in chosen})} акциях. "
+               "Из акции товар уходит целиком, цена участия пропадает.")
+    fresh = time.time() - state["at"] < 1800
+    if not fresh:
+        st.warning("Данные устарели, нажмите «Прочитать акции из Ozon» ещё раз.")
+    agree = st.checkbox("Я проверил список, убрать эти товары из акций", key="ac_agree")
+    if scope_key == actions_apply.SCOPE_ALL:
+        st.warning("Режим «Все товары»: из выбранных акций уйдут и товары без проблем, включая выгодные.")
+    if st.button("Убрать из акций", disabled=not chosen or not fresh or not agree):
+        with st.spinner("Убираю товары из акций..."):
+            from .ozon_client import OzonClient
+            result = actions_apply.remove_products(OzonClient(), chosen, Path(config.DB_PATH).resolve().parent / "logs")
+        st.session_state.pop("ac_state", None)
+        if result["errors"] or result["rejected"] or result["still_in"] or not result["verified"]:
+            st.error(f"Отправлено {result['sent']}, убрано {len(result['removed'])}, "
+                     f"осталось в акциях {len(result['still_in'])}, отклонено Ozon {len(result['rejected'])}.")
+            st.code("\n".join(result["errors"][:5]) or "-", language="text")
+            st.code(str(result["rejected"][:10]), language="text")
+            st.code(", ".join(r["offer_id"] for r in result["still_in"][:30]) or "-", language="text")
+            st.caption(f"Журнал: {result['journal']}")
+        else:
+            st.success(f"Убрано товаров: {len(result['removed'])}. Журнал: {result['journal']}")
