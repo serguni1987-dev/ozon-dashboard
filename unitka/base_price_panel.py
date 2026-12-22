@@ -48,15 +48,15 @@ def load_data(config):
         str(config.CREDENTIALS), scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
     import time
     client = gspread.authorize(creds)
-    client.set_timeout((10, 60))
+    client.set_timeout((30, 90))
     sheet = grid = None
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             sheet = client.open_by_key(config.SHEET_ID)
             grid = settings.read_grid(sheet)
             break
         except Exception:
-            if attempt == 2:
+            if attempt == 3:
                 raise
             time.sleep(3 * (attempt + 1))
     today = date.today()
@@ -205,7 +205,7 @@ def render_launch(config, data):
     import streamlit as st
 
     st.subheader("Первый запуск: базовые цены от себестоимости costs_all.csv")
-    st.caption("Цена считается по себестоимости из costs_all.csv, комиссии и логистике каждого товара из Ozon. "
+    st.caption("Цена считается по себестоимости из costs_all.csv, комиссии Ozon и фактическим расходам на штуку (как в плане и отчётах). "
                "Шаг 1 только считает, шаг 2 записывает цену, зачёркнутую цену и ограничение для акций.")
     margin, floor = data["base"], data.get("floor")
     if margin is None or floor is None:
@@ -243,6 +243,20 @@ def render_launch(config, data):
     params = {"margin": float(margin), "floor_margin": float(floor), "other_pct": data["other_pct"],
               "overhead_pct": data["overhead"], "wholesale_pct": float(discount), "ship": float(ship),
               "only_stock": bool(only_stock and supplier is not None), "supplier": supplier is not None}
+    from . import unit_econ_sku
+    use_plan = st.checkbox("Считать по плановой юнит-экономике (Юнит-экономика, Плановая, кнопка «Сохранить значения для расчёта цен»)",
+                           value=False, key="bp_use_plan")
+    if use_plan:
+        plan_p = unit_econ_sku.load_params(config)
+        if plan_p is None:
+            st.warning("Плановые значения ещё не сохранены. Сохраните их на странице «Юнит-экономика», «Плановая».")
+        else:
+            params.update(margin=plan_p["target_margin"], other_pct=plan_p["acq"] + plan_p["tax"],
+                          overhead_pct=plan_p["ads"] + plan_p["misc"] + plan_p["returns"],
+                          plan_share=plan_p["logistics_share"])
+            st.caption(f"Расчёт по плановой юнит-экономике: маржа {plan_p['target_margin']:g} %, эквайринг и налог "
+                       f"{plan_p['acq'] + plan_p['tax']:g} %, общие расходы {params['overhead_pct']:g} %, "
+                       f"логистика {plan_p['logistics_share']:g} % между минимумом и максимумом.")
     if st.button("1. Показать, что изменится", key="bp_launch_preview"):
         st.session_state.pop("bp_launch", None)
         st.session_state["bp_launch_agree"] = False
@@ -250,7 +264,10 @@ def render_launch(config, data):
             try:
                 from .ozon_client import OzonClient
                 live = base_price_apply.read_cards(OzonClient(), sorted(costs))
-                rows = base_price_apply.build_plan(live, costs, params, supplier, params["only_stock"])
+                fixed = {o: float(i["rec"].get("fixed_unit") or 0.0) for o, i in data["items"].items()}
+                if params.get("plan_share") is not None:
+                    fixed = unit_econ_sku.fixed_logistics(live, params["plan_share"])
+                rows = base_price_apply.build_plan(live, costs, params, supplier, params["only_stock"], fixed)
                 st.session_state["bp_launch"] = {"rows": rows, "live": live, "params": params, "at": time.time()}
             except Exception as exc:
                 st.error("Не удалось подготовить список. Сообщите разработчику.")
@@ -321,8 +338,9 @@ def render(config):
                 st.session_state["bp_data"] = load_data(config)
             except Exception as exc:
                 st.session_state.pop("bp_data", None)
+                import traceback
                 st.error("Не удалось подготовить данные. Сообщите разработчику.")
-                st.code(str(exc), language="text")
+                st.code(traceback.format_exc(), language="text")
                 return
     data = st.session_state["bp_data"]
     base = data["base"]

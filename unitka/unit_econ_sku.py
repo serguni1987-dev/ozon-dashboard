@@ -188,3 +188,20 @@ def render(config):
     if skipped:
         with st.expander(f"Пропущено товаров: {len(skipped)}"):
             st.dataframe(pd.DataFrame(skipped, columns=["Артикул", "Причина"]), width="stretch", hide_index=True)
+
+
+def load_params(config):
+    try:
+        saved = json.loads(params_path(config).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {key: _f(saved.get(key, default)) for key, default in DEFAULTS.items()}
+
+
+def fixed_logistics(live, share):
+    out = {}
+    for offer, card in live.items():
+        value = logistics_for(card, share)
+        if value > 0:
+            out[offer] = value
+    return out

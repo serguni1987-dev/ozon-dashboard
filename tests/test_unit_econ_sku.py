@@ -35,3 +35,16 @@ def test_live_card_logistics_min():
         "fbo_direct_flow_trans_max_amount": 500, "fbo_deliv_to_customer_amount": 25}}
     card = a.live_card(item)
     assert card["logistics"] == 525.0 and card["logistics_min"] == 85.0
+
+
+def test_fixed_logistics_and_params(tmp_path):
+    live = {"A": {"logistics": 200.0, "logistics_min": 100.0}, "B": {"logistics": 0.0}}
+    assert s.fixed_logistics(live, 50) == {"A": 150.0}
+
+    class Cfg:
+        DB_PATH = str(tmp_path / "pulse.db")
+
+    assert s.load_params(Cfg) is None
+    s.params_path(Cfg).write_text('{"ads": 7}', encoding="utf-8")
+    got = s.load_params(Cfg)
+    assert got["ads"] == 7.0 and got["target_margin"] == 10.0

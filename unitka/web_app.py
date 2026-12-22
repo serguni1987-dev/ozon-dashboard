@@ -19,6 +19,7 @@ from unitka import refresh_sheets
 from unitka import min_price_panel
 from unitka import base_price_panel
 from unitka import actions_panel
+from unitka import unit_econ_panel
 from unitka.ai_sql_safety import get_schema, read_query
 
 st.set_page_config(page_title="Пульт Ozon AI", layout="wide")
@@ -240,7 +241,7 @@ def render_message(message):
 
 warm_up(MODEL)
 with st.sidebar:
-    page = st.radio("Раздел", ["Сегодня", "Ограничение в акциях", "Базовая цена", "Акции Ozon", "Чат с данными"], key="page")
+    page = st.radio("Раздел", ["Сегодня", "Ограничение в акциях", "Базовая цена", "Акции Ozon", "Юнит-экономика", "Чат с данными"], key="page")
 if page == "Сегодня":
     render_today()
     st.stop()
@@ -252,6 +253,9 @@ if page == "Базовая цена":
     st.stop()
 if page == "Акции Ozon":
     actions_panel.render(config)
+    st.stop()
+if page == "Юнит-экономика":
+    unit_econ_panel.render(config)
     st.stop()
 
 st.title("ИИ-Директор магазина VIVA HOME")
