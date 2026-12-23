@@ -257,6 +257,30 @@ def render_launch(config, data):
             st.caption(f"Расчёт по плановой юнит-экономике: маржа {plan_p['target_margin']:g} %, эквайринг и налог "
                        f"{plan_p['acq'] + plan_p['tax']:g} %, общие расходы {params['overhead_pct']:g} %, "
                        f"логистика {plan_p['logistics_share']:g} % между минимумом и максимумом.")
+    from . import fact_rates
+    own = None
+    can_fact = use_plan and params.get("plan_share") is not None
+    use_fact = st.checkbox("Уточнять план фактом за период: SKU с продажами от 3 шт. считаются по своей логистике и своему % услуг, остальные по плану",
+                           value=False, key="bp_use_fact", disabled=not can_fact)
+    if use_fact and can_fact:
+        days = int(st.number_input("Период факта, дней (начало сдвигается на 1-е число месяца)", min_value=30,
+                                   max_value=365, value=fact_rates.PERIOD_DAYS, step=30, key="bp_fact_days"))
+        cached = st.session_state.get("bp_fact")
+        if cached is None or cached["days"] != days:
+            with st.spinner("Считаю факт по SKU за период..."):
+                try:
+                    found, span = fact_rates.load_own(days)
+                except Exception:
+                    import traceback
+                    st.error("Не удалось посчитать факт за период.")
+                    st.code(traceback.format_exc(), language="text")
+                    return
+            cached = {"days": days, "own": found, "span": span}
+            st.session_state["bp_fact"] = cached
+        own = cached["own"]
+        params.update(fact_days=days, tax_pct=plan_p["tax"])
+        st.caption(f"Факт за {cached['span'][0]} – {cached['span'][1]}: SKU с продажами от {fact_rates.MIN_UNITS} шт.: "
+                   f"{len(own)}, остальные по плану.")
     if st.button("1. Показать, что изменится", key="bp_launch_preview"):
         st.session_state.pop("bp_launch", None)
         st.session_state["bp_launch_agree"] = False
@@ -267,7 +291,7 @@ def render_launch(config, data):
                 fixed = {o: float(i["rec"].get("fixed_unit") or 0.0) for o, i in data["items"].items()}
                 if params.get("plan_share") is not None:
                     fixed = unit_econ_sku.fixed_logistics(live, params["plan_share"])
-                rows = base_price_apply.build_plan(live, costs, params, supplier, params["only_stock"], fixed)
+                rows = base_price_apply.build_plan(live, costs, params, supplier, params["only_stock"], fixed, own)
                 st.session_state["bp_launch"] = {"rows": rows, "live": live, "params": params, "at": time.time()}
             except Exception as exc:
                 st.error("Не удалось подготовить список. Сообщите разработчику.")
@@ -288,7 +312,7 @@ def render_launch(config, data):
         "Маржа после при опте, %": r["margin_wholesale"], "Зачёркнутая сейчас": r["old_price"],
         "Новая зачёркнутая": r["new_old_price"], "Ограничение сейчас": r["limit"],
         "Новое ограничение": r["new_limit"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
-        "Примечание": r["note"],
+        "Основа": r.get("basis", ""), "Примечание": r["note"],
     } for r in rows])
     st.dataframe(table, width="stretch", hide_index=True)
     st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),

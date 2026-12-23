@@ -153,7 +153,7 @@ def read_cards(client, offers):
     return cards
 
 
-def plan_item(offer, live, costs, params, supplier=None, fixed=None):
+def plan_item(offer, live, costs, params, supplier=None, fixed=None, own=None):
     price, old = live.get("price") or 0.0, live.get("old_price") or 0.0
     sup = (supplier or {}).get(offer)
     rec = costs.get(offer)
@@ -171,7 +171,9 @@ def plan_item(offer, live, costs, params, supplier=None, fixed=None):
     if row["supplier_retail"] is not None:
         row["supplier_diff"] = round(cost - row["supplier_retail"], 2)
     comm = live.get("commission")
-    fixed_val = (fixed or {}).get(offer)
+    mine = (own or {}).get(offer)
+    row["basis"] = "факт" if mine else "план"
+    fixed_val = mine["logistics"] if mine else (fixed or {}).get(offer)
     logistics = fixed_val if fixed_val is not None else (live.get("logistics") or 0.0)
     if price <= 0:
         row["note"] = "нет цены в Ozon"
@@ -182,7 +184,8 @@ def plan_item(offer, live, costs, params, supplier=None, fixed=None):
     if fixed_val is None and logistics <= 0:
         row["note"] = "Ozon не вернул логистику"
         return row
-    rates = comm + params["other_pct"] + params["overhead_pct"]
+    other = (mine["other_pct"] + params.get("tax_pct", 0.0)) if mine else params["other_pct"]
+    rates = comm + other + params["overhead_pct"]
     new = price_for(cost, logistics, rates, params["margin"])
     floor = price_for(cost, logistics, rates, params["floor_margin"])
     if new is None or floor is None:
@@ -213,13 +216,13 @@ def plan_item(offer, live, costs, params, supplier=None, fixed=None):
     return row
 
 
-def build_plan(live_map, costs, params, supplier=None, only_stock=False, fixed=None):
+def build_plan(live_map, costs, params, supplier=None, only_stock=False, fixed=None, own=None):
     rows = []
     for offer in sorted(live_map):
         sup = (supplier or {}).get(offer)
         if only_stock and (sup is None or sup["amount"] <= 0):
             continue
-        rows.append(plan_item(offer, live_map[offer], costs, params, supplier, fixed))
+        rows.append(plan_item(offer, live_map[offer], costs, params, supplier, fixed, own))
     rows.sort(key=lambda r: (ORDER.index(r["action"]), r["offer_id"]))
     return rows
 
