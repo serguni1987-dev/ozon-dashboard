@@ -83,3 +83,8 @@ app/_accrual_types.json
 app/_*.py
 _archive/
 models/
+
+*.PRERUN_*
+_patch_*.py
+_diag*.py
+*.bak
