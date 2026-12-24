@@ -55,6 +55,46 @@ def add_fallback(econ, data, offers, lookup=None):
     return result
 
 
+def plan_econ(data, offers, plan_p, fixed, lookup=None):
+    """Экономика по плановым параметрам (как в «Первом запуске»): комиссия по SKU, эквайринг, налог и общие расходы из плана."""
+    pct = sum(float(plan_p[k]) for k in ("acq", "tax", "ads", "misc", "returns"))
+    items = (data or {}).get("items") or {}
+    lookup = lookup or _db_lookup
+    result = {}
+    for offer in sorted({o for o in offers if o}):
+        if offer not in fixed:
+            continue
+        item = items.get(offer) or {}
+        cost = (item.get("eco") or {}).get("cost_unit")
+        comm = (item.get("rec") or {}).get("commission_pct")
+        if not cost or not comm:
+            found = lookup(offer)
+            if not found:
+                continue
+            cost, comm = cost or found[0], comm or found[1]
+        if not cost or not comm:
+            continue
+        result[offer] = {"cost": float(cost), "fixed": float(fixed[offer]), "rates": float(comm) + pct, "estimate": False}
+    return result
+
+
+def plan_rows(config, data, pairs, offers, stocks):
+    """Строки акций с вердиктом по плановым параметрам; пусто, если план или логистику Ozon прочитать не удалось."""
+    try:
+        from . import base_price_apply, unit_econ_sku
+        from .ozon_client import OzonClient
+        plan_p = unit_econ_sku.load_params(config)
+        if plan_p is None:
+            return []
+        names = sorted({o for o in offers.values() if o})
+        live = base_price_apply.read_cards(OzonClient(), names)
+        fixed = unit_econ_sku.fixed_logistics(live, plan_p["logistics_share"])
+        econ = plan_econ(data, names, plan_p, fixed)
+        return actions_apply.build_rows(pairs, offers, econ, stocks) if econ else []
+    except Exception:
+        return []
+
+
 def read_state(config):
     """Читает акции, артикулы и остатки Ozon. Экономика берётся из «Базовой цены», если она доступна."""
     import streamlit as st
@@ -75,7 +115,9 @@ def read_state(config):
             data = None
     econ = econ_from_data(data)
     econ = add_fallback(econ, data, offers.values())
-    return {"rows": actions_apply.build_rows(pairs, offers, econ, stocks), "at": time.time(), "econ": bool(econ)}
+    rows = actions_apply.build_rows(pairs, offers, econ, stocks)
+    return {"rows": rows, "rows_plan": plan_rows(config, data, pairs, offers, stocks),
+            "at": time.time(), "econ": bool(econ)}
 
 
 def render(config):
@@ -99,6 +141,17 @@ def render(config):
     if not state:
         return
     rows = state["rows"]
+    plan_view = state.get("rows_plan") or []
+    if plan_view:
+        pick_basis = st.radio("Расходы для вердикта", ["План", "Факт 2026"], horizontal=True, key="ac_basis",
+                              help="План: эквайринг, налог, реклама, прочее и возвраты из плановой юнит-экономики, "
+                                   "логистика по габаритам из Ozon (как в «Первом запуске»). "
+                                   "Факт 2026: средние фактические расходы магазина с начала года.")
+        if pick_basis == "План":
+            rows = plan_view
+    else:
+        st.caption("План недоступен, вердикт по фактическим расходам 2026 года.")
+    basis_note = "плановые расходы" if plan_view and rows is plan_view else "фактические расходы 2026"
     if not state["econ"]:
         st.warning("Оценка прибыли недоступна: не удалось прочитать экономику товаров. Откройте «Базовая цена» и повторите.")
     titles = {r["action_id"]: f"{r['action']} ({r['type']})" for r in rows}
@@ -121,7 +174,7 @@ def render(config):
     } for r in shown])
     verdicts = [r["verdict"] for r in shown]
     st.caption(f"Выгодно: {verdicts.count('ok')}, на грани: {verdicts.count('thin')}, убыток: {verdicts.count('loss')}. "
-               "«Выгодно» — маржа при цене акции не ниже 10% по плановой экономике.")
+               f"«Выгодно» — маржа при цене акции не ниже 10%. Расчёт: {basis_note}.")
     st.dataframe(table, width="stretch", hide_index=True)
     st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
                        "actions_overview.csv", "text/csv")
