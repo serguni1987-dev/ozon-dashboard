@@ -162,7 +162,7 @@ def render_today():
     closed_cards = [c for c in cards if c not in open_cards]
 
     st.subheader(f"Что требует внимания: товаров {len(open_cards)}")
-    rules_order = ["negative_margin", "price_below_min", "out_of_stock", "dead_stock"]
+    rules_order = ["negative_margin", "price_below_min", "price_below_full", "out_of_stock", "dead_stock"]
     cols = st.columns(len(rules_order))
     for col, rid in zip(cols, rules_order):
         found = [t for c in open_cards for t in c["tasks"] if t["rule_id"] == rid]
