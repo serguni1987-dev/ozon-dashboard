@@ -89,8 +89,8 @@ def render(config):
             st.error("Не удалось прочитать сроки. Покажите подробности разработчику.")
         else:
             text = line.split(" - ", 1)[-1]
-            m_due = re.search(r"время обновления[^:]*:\s*(\d+)", line)
-            m_off = re.search(r"неактивные:\s*(\d+)", line)
+            m_due = re.search(r"(?:to renew|время обновления|для продления)[^:]*:\s*(\d+)", line)
+            m_off = re.search(r"(?:inactive|неактив\w*):\s*(\d+)", line)
             if m_due and m_off:
                 text = (f"Срок истекает в ближайшие {RENEW_DAYS} день: {m_due.group(1)} SKU. "
                         f"Неактивных: {m_off.group(1)}.")
