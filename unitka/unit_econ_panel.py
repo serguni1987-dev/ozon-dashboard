@@ -175,9 +175,26 @@ def render_fact():
     eight.metric("Продано, шт.", f"{t['units']:,.0f}".replace(",", " "), f"фикс на шт. {t['fixed_per_unit']:.0f} ₽", delta_color="off")
     only_active = st.checkbox("Только товары с продажами", value=True, key="ue_active")
     table = pd.DataFrame(fact_rows(eco, only_active))
+    min_units = st.number_input("Скрыть SKU с продажами меньше, шт.", min_value=0, value=0, step=1, key="ue_min_units")
+    if min_units > 0 and not table.empty:
+        table = table[table["Штук"] >= min_units]
     st.dataframe(table, width="stretch", hide_index=True)
     st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
                        "unit_fact.csv", "text/csv")
+    from . import unit_econ_insights as insights
+
+    for text in insights.data_warnings(eco):
+        st.warning(text)
+    drivers = pd.DataFrame(insights.driver_rows(eco))
+    with st.expander("Почему SKU убыточны: что выше типичного"):
+        st.caption("Доли расходов в выручке SKU. «Выше типичного» - статья, которая сильнее всего превышает медиану "
+                   f"по SKU от {insights.MIN_UNITS} штук. SKU с малыми продажами помечены: по ним вывод ненадёжен.")
+        if drivers.empty:
+            st.info("Нет SKU с продажами за период.")
+        else:
+            only_loss = st.checkbox("Только убыточные", value=True, key="ue_only_loss")
+            view = drivers[drivers["Прибыль"] < 0] if only_loss else drivers
+            st.dataframe(view, width="stretch", hide_index=True)
 
 
 def _plan_path(config):
