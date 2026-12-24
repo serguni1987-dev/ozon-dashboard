@@ -176,21 +176,22 @@ def render_launch(config, data):
     if stale:
         st.warning(f"В базе Пульта себестоимость отличается от costs_all.csv у {len(stale)} артикулов. "
                    "Выполните load_costs и обновите страницу. Запись цен заблокирована.")
-    upload = st.file_uploader("Файл остатков поставщика (CSV), по желанию: остатки и маржа при опте",
-                              type=["csv"], key="bp_supplier")
-    supplier = None
-    if upload is not None:
-        try:
-            supplier = base_price_apply.parse_supplier_csv(upload.getvalue())
-            st.caption(f"В файле поставщика позиций: {len(supplier)}.")
-        except Exception as exc:
-            st.error("Не удалось прочитать файл поставщика.")
-            st.code(str(exc), language="text")
-            return
-    ship = st.number_input("Доставка и упаковка при розничной закупке, ₽ (для сверки с поставщиком)",
-                           min_value=0.0, max_value=5000.0, value=365.0, step=5.0)
-    discount = st.number_input("Скидка при оптовой закупке, % (для колонки маржи при опте)",
-                               min_value=0.0, max_value=50.0, value=10.0, step=1.0)
+    with st.expander("Файл поставщика и закупка (по желанию)"):
+        upload = st.file_uploader("Файл остатков поставщика (CSV), по желанию: остатки и маржа при опте",
+                                  type=["csv"], key="bp_supplier")
+        supplier = None
+        if upload is not None:
+            try:
+                supplier = base_price_apply.parse_supplier_csv(upload.getvalue())
+                st.caption(f"В файле поставщика позиций: {len(supplier)}.")
+            except Exception as exc:
+                st.error("Не удалось прочитать файл поставщика.")
+                st.code(str(exc), language="text")
+                return
+        ship = st.number_input("Доставка и упаковка при розничной закупке, ₽ (для сверки с поставщиком)",
+                               min_value=0.0, max_value=5000.0, value=365.0, step=5.0)
+        discount = st.number_input("Скидка при оптовой закупке, % (для колонки маржи при опте)",
+                                   min_value=0.0, max_value=50.0, value=10.0, step=1.0)
     only_stock = st.checkbox("Только товары с остатком у поставщика", value=False, disabled=supplier is None)
     params = {"margin": float(margin), "floor_margin": float(floor), "other_pct": data["other_pct"],
               "overhead_pct": data["overhead"], "wholesale_pct": float(discount), "ship": float(ship),
@@ -322,8 +323,8 @@ def render(config):
     import streamlit as st
 
     st.title("Базовая цена")
-    st.write("Карточка SKU: прибыль и маржа при текущей цене и цена под нужную маржу с учётом общих расходов. "
-             "Страница только считает, в Ozon ничего не записывает.")
+    st.write("Расчёт базовых цен и ограничений для акций от себестоимости. В блоке «Первый запуск» шаг 1 только "
+             "считает, шаг 2 записывает цены в Ozon. Карточка SKU внизу только считает.")
     if st.button("Обновить данные") or "bp_data" not in st.session_state:
         st.session_state.pop("bp_live", None)
         with st.spinner("Читаю базу и лист НАСТРОЙКИ..."):

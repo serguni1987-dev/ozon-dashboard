@@ -74,10 +74,10 @@ def render(config):
     import streamlit as st
 
     st.title("Ограничение в акциях")
-    st.write("Порог для акций считается по марже из листа НАСТРОЙКИ. Цены продажи и старые цены не меняются. "
-             "Ozon учитывает порог 30 дней, поэтому его нужно продлевать.")
+    st.write("Ограничение для акций считается и записывается на странице «Базовая цена», блок «Первый запуск». "
+             "Ozon учитывает ограничение 30 дней, поэтому его нужно продлевать: это делается здесь.")
 
-    st.subheader("Продлить срок (маржа не менялась)")
+    st.subheader("Продлить срок действия ограничения")
     if st.button("Проверить сроки"):
         with st.spinner("Читаю сроки в Ozon..."):
             rc, out = run_module(TIMER, ["--renew-within", RENEW_DAYS], config.PROJECT)
@@ -88,10 +88,19 @@ def render(config):
         if timer_state["rc"] != 0:
             st.error("Не удалось прочитать сроки. Покажите подробности разработчику.")
         else:
-            st.write(line.split(" - ", 1)[-1])
+            text = line.split(" - ", 1)[-1]
+            m_due = re.search(r"время обновления[^:]*:\s*(\d+)", line)
+            m_off = re.search(r"неактивные:\s*(\d+)", line)
+            if m_due and m_off:
+                text = (f"Срок истекает в ближайшие {RENEW_DAYS} день: {m_due.group(1)} SKU. "
+                        f"Неактивных: {m_off.group(1)}.")
+            st.write(text)
             when = soonest(timer_state["out"])
             if when:
-                st.caption(f"Ближайшее окончание срока: {when}.")
+                art, _, until = when.partition(" до ")
+                day = until[:10].split("-")
+                shown = ".".join(reversed(day)) if len(day) == 3 else until
+                st.caption(f"Ближайшее окончание срока: {art}, {shown}.")
         with st.expander("Подробности для разработчика (сроки)"):
             st.code(timer_state["out"][-3000:], language="text")
         ok_renew = st.checkbox("Я проверил сроки, продлить в Ozon", key="mp_renew_ok")
