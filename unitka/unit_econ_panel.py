@@ -135,7 +135,7 @@ def _cached_fact(st, d_from, d_to, force=False):
     return eco
 
 
-def render_fact():
+def render_fact(config=None):
     import pandas as pd
     import streamlit as st
 
@@ -195,6 +195,27 @@ def render_fact():
             only_loss = st.checkbox("Только убыточные", value=True, key="ue_only_loss")
             view = drivers[drivers["Прибыль"] < 0] if only_loss else drivers
             st.dataframe(view, width="stretch", hide_index=True)
+    from .unit_econ_loss import loss_rows, loss_summary
+
+    with st.expander("Убыточные SKU: цена выхода в плюс"):
+        target_m = st.number_input("Целевая маржа, %", min_value=0.0, max_value=60.0, value=10.0, step=1.0, key="ue_loss_target")
+        loss = loss_rows(eco, target_m, insights.MIN_UNITS)
+        if not loss:
+            st.info("Убыточных SKU с продажами за период нет.")
+        else:
+            sm = loss_summary(loss)
+            one_l, two_l, three_l = st.columns(3)
+            one_l.metric("Убыточных SKU", f"{sm['count']}")
+            two_l.metric("Потери за период", money(sm["total_loss"]))
+            three_l.metric(f"Из них от {insights.MIN_UNITS} штук", f"{sm['reliable_count']}",
+                           f"потери {money(sm['reliable_loss'])}", delta_color="off")
+            st.caption("Цена выхода считается по собственным процентам SKU (комиссия, услуги, доля общих расходов в выручке) "
+                       "и его себестоимости. Налог не учтён, спрос при росте цены не меняется. SKU с малыми продажами помечены.")
+            hide_small = st.checkbox("Скрыть SKU с малыми продажами", value=True, key="ue_loss_hide")
+            loss_df = pd.DataFrame([r for r in loss if not (hide_small and r["Мало продаж"])])
+            st.dataframe(loss_df, width="stretch", hide_index=True)
+            st.download_button("Скачать убыточные SKU (CSV)", loss_df.to_csv(index=False).encode("utf-8-sig"),
+                               "unit_loss_skus.csv", "text/csv", key="ue_loss_csv")
     with st.expander("Динамика по месяцам (с начала года)"):
         if st.button("Показать помесячно", key="ue_monthly_btn"):
             st.session_state["ue_monthly_on"] = True
@@ -210,6 +231,21 @@ def render_fact():
                 st.line_chart(monthly.set_index("Месяц")[["Маржа, %", "Комиссия, %", "Общие расходы, %"]])
                 st.dataframe(monthly, width="stretch", hide_index=True)
                 st.caption("Текущий месяц посчитан по сегодняшний день.")
+    with st.expander("План против факта (за выбранный период)"):
+        from .unit_econ_compare import compare_rows
+
+        plan = dict(DEFAULT_PLAN)
+        source = "значения по умолчанию"
+        if config is not None:
+            try:
+                plan.update(json.loads(_plan_path(config).read_text(encoding="utf-8")))
+                source = "сохранённый план"
+            except (OSError, ValueError):
+                pass
+        months = max(((d_to - d_from).days + 1) / 30.4, 0.1)
+        st.caption(f"План: {source} (вкладка «Плановая»). Факт: {d_from:%d.%m.%Y} – {d_to:%d.%m.%Y}, в пересчёте на месяц. "
+                   "Прибыль и маржа до налога: в факте налог не учтён.")
+        st.dataframe(pd.DataFrame(compare_rows(plan, plan_calc(plan), eco, months)), width="stretch", hide_index=True)
 
 
 def _plan_path(config):
@@ -241,6 +277,13 @@ def _fill_from_fact():
     st.session_state.pop("up_error", None)
     for key, value in values.items():
         st.session_state[f"up_{key}"] = float(value)
+
+
+def _apply_scenario(values):
+    import streamlit as st
+
+    for key, _label, _step in FIELDS:
+        st.session_state[f"up_{key}"] = float(values.get(key, DEFAULT_PLAN[key]))
 
 
 def render_plan(config):
@@ -276,6 +319,62 @@ def render_plan(config):
             + (money(target) if target else "недостижима") + ". Точка безубыточности по общим расходам: "
             + (f"{be:,.0f} шт. в месяц".replace(",", " ") if be else "недостижима")
             + f". Для листа НАСТРОЙКИ «Общие расходы, %» при этом плане: {res['overhead_pct']:.1f} %.")
+    from .unit_econ_whatif import breakeven, factors, grid
+
+    be = breakeven(plan)
+    if be["units_zero"] is None:
+        st.warning("При этой цене и затратах каждая штука приносит убыток: объём продаж не поможет, нужна цена выше или затраты ниже.")
+    else:
+        tail = (f"до маржи {be['target']:.0f} % - {be['units_target']:.0f} шт./мес" if be["units_target"] is not None
+                else f"маржа {be['target']:.0f} % только за счёт цены или затрат, объёмом не достигается")
+        st.info(f"Безубыточность при текущей цене: {be['units_zero']:.0f} шт./мес (сейчас в плане {be['units_now']:.1f}); {tail}.")
+    with st.expander("Что если: цена и объём продаж"):
+        st.caption("Строки - изменение средней цены, столбцы - изменение объёма продаж. Остальные значения берутся из полей выше, "
+                   "общие расходы в рублях не меняются.")
+        drop = st.number_input("Падение продаж при росте цены на 10 %, %", min_value=0.0, max_value=100.0, value=0.0, step=1.0, key="whatif_drop")
+        ads_unit = st.number_input("Реклама на каждую дополнительную штуку, ₽", min_value=0.0, value=0.0, step=10.0, key="whatif_ads")
+        profit_tbl, margin_tbl = grid(plan, demand_drop_pct=drop, ads_per_extra_unit=ads_unit)
+        st.write("Прибыль, ₽ в месяц")
+        st.dataframe(pd.DataFrame(profit_tbl), width="stretch", hide_index=True)
+        st.write("Маржа, %")
+        st.dataframe(pd.DataFrame(margin_tbl), width="stretch", hide_index=True)
+    with st.expander("Что если: один фактор"):
+        st.caption("Как меняется прибыль плана, если изменить только одну строку. Остальное остаётся как выше.")
+        st.dataframe(pd.DataFrame(factors(plan)), width="stretch", hide_index=True)
+    from . import unit_econ_scenarios as sc
+
+    with st.expander("Сценарии плана"):
+        spath = sc.scenarios_path(_plan_path(config))
+        store = sc.load_scenarios(spath)
+        st.caption("Сохраняйте разные наборы значений (например, «базовый» и «с повышением цен») и сравнивайте их рядом.")
+        name = st.text_input("Название сценария", key="sc_name")
+        if st.button("Сохранить текущие значения как сценарий", key="sc_save"):
+            if not name.strip():
+                st.warning("Введите название сценария.")
+            else:
+                store[name.strip()] = dict(plan)
+                try:
+                    sc.save_scenarios(spath, store)
+                    st.success(f"Сценарий «{name.strip()}» сохранён.")
+                except OSError as exc:
+                    st.error(f"Не удалось сохранить: {exc}")
+        if store:
+            pick = st.selectbox("Сценарий", list(store), key="sc_pick")
+            left, right = st.columns(2)
+            left.button("Загрузить в поля", key="sc_load", on_click=_apply_scenario, args=(store[pick],))
+            if right.button("Удалить сценарий", key="sc_del"):
+                store.pop(pick, None)
+                try:
+                    sc.save_scenarios(spath, store)
+                except OSError as exc:
+                    st.error(f"Не удалось удалить: {exc}")
+                else:
+                    st.rerun()
+            compare = {"Текущие поля": dict(plan)}
+            compare.update(store)
+            st.dataframe(pd.DataFrame(sc.compare_rows(compare, plan_calc)), width="stretch", hide_index=True)
+        else:
+            st.info("Сценариев пока нет.")
     from . import unit_econ_sku
     unit_econ_sku.render(config)
     if st.button("Сохранить плановые значения", key="up_save"):
@@ -294,6 +393,6 @@ def render(config):
              "Страница только считает, в Ozon и Google Sheets ничего не записывает.")
     fact_tab, plan_tab = st.tabs(["Фактическая", "Плановая"])
     with fact_tab:
-        render_fact()
+        render_fact(config)
     with plan_tab:
         render_plan(config)
