@@ -163,6 +163,9 @@ def render_fact(config=None):
     t = fact_totals(eco)
     st.caption(f"Период: {d_from:%d.%m.%Y} – {d_to:%d.%m.%Y}. Закрытые месяцы берутся из отчёта о реализации, "
                "открытый месяц из начислений. Для точных цифр выбирайте целые месяцы.")
+    from .unit_econ_extra import render_extra, render_summary, target_margin
+
+    render_summary(st, eco, t, target_margin(config), money)
     one, two, three, four = st.columns(4)
     one.metric("Выручка", money(t["income"]))
     two.metric("Комиссия Ozon", money(t["commission"]), f"{t['commission_pct']:.1f} % выручки", delta_color="off")
@@ -216,6 +219,7 @@ def render_fact(config=None):
             st.dataframe(loss_df, width="stretch", hide_index=True)
             st.download_button("Скачать убыточные SKU (CSV)", loss_df.to_csv(index=False).encode("utf-8-sig"),
                                "unit_loss_skus.csv", "text/csv", key="ue_loss_csv")
+    render_extra(st, pd, eco, table, loss, config, d_from, d_to, money)
     with st.expander("Динамика по месяцам (с начала года)"):
         if st.button("Показать помесячно", key="ue_monthly_btn"):
             st.session_state["ue_monthly_on"] = True
