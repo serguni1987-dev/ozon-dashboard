@@ -88,3 +88,6 @@ models/
 _patch_*.py
 _diag*.py
 *.bak
+
+run_price_snapshot.bat
+price_snapshot.log
