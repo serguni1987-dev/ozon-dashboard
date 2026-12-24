@@ -25,6 +25,12 @@ CREATE_SQL = """CREATE TABLE IF NOT EXISTS current_prices (
     price_index_value REAL, price_index_min REAL, volume_weight REAL, fetched_at TEXT)"""
 
 
+HISTORY_SQL = '''CREATE TABLE IF NOT EXISTS price_history (
+    snapshot_date TEXT NOT NULL, offer_id TEXT NOT NULL, sku INTEGER, price REAL,
+    marketing_price REAL, old_price REAL, fetched_at TEXT,
+    PRIMARY KEY (snapshot_date, offer_id))'''
+
+
 class PriceLoadError(ValueError):
     pass
 
@@ -211,6 +217,9 @@ def _replace_snapshot(con, rows, allow_large_drop=False, expected_signature=_UNS
         con.executemany(f"INSERT INTO current_prices ({','.join(COLUMNS)}) VALUES ({marks})", rows)
         con.execute("CREATE INDEX IF NOT EXISTS idx_cp_sku ON current_prices(sku)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_cp_color ON current_prices(price_index_color)")
+        con.execute(HISTORY_SQL)
+        con.execute("INSERT OR REPLACE INTO price_history (snapshot_date, offer_id, sku, price, marketing_price, old_price, fetched_at) "
+                    "SELECT substr(fetched_at, 1, 10), offer_id, sku, price, marketing_price, old_price, fetched_at FROM current_prices")
         con.commit()
     except BaseException:
         con.rollback()
