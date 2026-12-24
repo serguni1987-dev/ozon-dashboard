@@ -12,12 +12,20 @@ def return_page(client,cursor,start,end):
     if cursor in (None,0,'0',''):cursor=''
     return dict(returns=objects(rows),last_id=cursor,has_next=raw.get('has_next'))
 
+def _price(value):
+    """Ozon отдаёт цену возврата объектом {currency_code, price}; прежний формат с amount тоже допустим."""
+    if isinstance(value, dict) and 'amount' not in value and 'price' in value:
+        if value.get('currency_code') not in (None, 'RUB'):
+            raise IngestionError('Unexpected return currency')
+        return value['price']
+    return value
+
 def parse_return(r):
     if not isinstance(r,dict):raise IngestionError('Invalid return')
     rid=identifier(r.get('return_id') if r.get('return_id') is not None else r.get('id'));logistic=r.get('logistic') or {};product=r.get('product') or {}
     if not isinstance(logistic,dict) or not isinstance(product,dict):raise IngestionError('Invalid return section')
     visual=r.get('visual') or {};status=(visual.get('status') or {}).get('sys_name') or ''
-    return dict(return_id=rid,date=day(logistic.get('return_date') or r.get('created_at')),sku=identifier(product.get('sku')),offer_id=product.get('offer_id'),posting_number=r.get('posting_number') or r.get('order_id') or '',quantity=integer(product.get('quantity'),minimum=1),price=number(product.get('price'),missing=True),reason=r.get('return_reason_name') or '',schema=r.get('schema') or '',status=status,raw_json=encoded(r))
+    return dict(return_id=rid,date=day(logistic.get('return_date') or r.get('created_at')),sku=identifier(product.get('sku')),offer_id=product.get('offer_id'),posting_number=r.get('posting_number') or r.get('order_id') or '',quantity=integer(product.get('quantity'),minimum=1),price=number(_price(product.get('price')),missing=True),reason=r.get('return_reason_name') or '',schema=r.get('schema') or '',status=status,raw_json=encoded(r))
 
 def fetch_returns(client,start,end):
     span(start,end);raw=cursor_pages(lambda c:return_page(client,c,start,end),'returns',page_size=500);out=[];seen=set()
