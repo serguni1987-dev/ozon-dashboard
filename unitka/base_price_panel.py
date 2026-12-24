@@ -145,54 +145,6 @@ def money(value):
     return f"{value:,.0f} ₽".replace(",", " ")
 
 
-def render_bulk(data):
-    from collections import Counter
-
-    import pandas as pd
-    import streamlit as st
-
-    st.subheader("Массовое обновление: просмотр")
-    st.caption("Только расчёт: цены и комиссии читаются из Ozon, в Ozon ничего не записывается.")
-    base = data["base"]
-    if base is None:
-        st.info("Укажите «Маржа базовой цены, %» в листе НАСТРОЙКИ и нажмите «Обновить данные».")
-        return
-    if st.button("Показать план для всех SKU"):
-        with st.spinner("Читаю цены и комиссии в Ozon, это 1-2 минуты..."):
-            try:
-                st.session_state["bp_live"] = fetch_live(sorted(data["items"]))
-            except Exception as exc:
-                st.session_state.pop("bp_live", None)
-                st.error("Не удалось прочитать цены из Ozon. Сообщите разработчику.")
-                st.code(str(exc), language="text")
-                return
-    live = st.session_state.get("bp_live")
-    if not live:
-        return
-    gap = st.slider("Решение менеджера, если цена под маржу выше текущей более чем на, %",
-                    min_value=20, max_value=300, value=int(base_price_plan.MANUAL_GAP * 100), step=10)
-    only_stock = st.checkbox("Только товары с остатком", value=True)
-    rows = build_plan(data, live, base, gap / 100.0)
-    if only_stock:
-        rows = [r for r in rows if r["stock"] > 0]
-    st.caption(f"Маржа базовой цены из НАСТРОЕК: {base:g} %. Товаров в списке: {len(rows)}.")
-    counts = Counter(r["action"] for r in rows)
-    for col, (key, label) in zip(st.columns(len(ACTIONS)), ACTIONS.items()):
-        col.metric(label, counts.get(key, 0))
-    choice = st.selectbox("Показать", ["Все"] + list(ACTIONS.values()))
-    shown = [r for r in rows if choice == "Все" or ACTIONS[r["action"]] == choice]
-    table = pd.DataFrame([{
-        "Артикул": r["offer_id"], "Действие": ACTIONS[r["action"]], "Остаток, шт.": r["stock"],
-        "Продано за год, шт.": r["units"], "Цена": r["price"], "Новая цена": r["new_price"],
-        "Изменение, %": r["change_pct"], "Маржа сейчас, %": r["margin_now"], "Маржа после, %": r["margin_new"],
-        "Цена под маржу": r["target_price"], "Цена в ноль": r["break_even"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
-        "Примечание": r["note"],
-    } for r in shown])
-    st.dataframe(table, width="stretch", hide_index=True)
-    st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
-                       "base_price_plan.csv", "text/csv")
-
-
 LAUNCH_ACTIONS = {"update": "Записать", "keep": "Без изменений", "skip": "Пропущено"}
 
 
@@ -244,8 +196,11 @@ def render_launch(config, data):
               "overhead_pct": data["overhead"], "wholesale_pct": float(discount), "ship": float(ship),
               "only_stock": bool(only_stock and supplier is not None), "supplier": supplier is not None}
     from . import unit_econ_sku
-    use_plan = st.checkbox("Считать по плановой юнит-экономике (Юнит-экономика, Плановая, кнопка «Сохранить значения для расчёта цен»)",
-                           value=False, key="bp_use_plan")
+    basis_choice = st.radio("Основа расчёта", ["План", "План + факт за период"], index=1,
+                            horizontal=True, key="bp_basis",
+                            help="План: все SKU по плановой юнит-экономике. План + факт: SKU с продажами "
+                                 "от 3 шт. считаются по своей логистике и своему % услуг, остальные по плану.")
+    use_plan = True
     if use_plan:
         plan_p = unit_econ_sku.load_params(config)
         if plan_p is None:
@@ -260,8 +215,7 @@ def render_launch(config, data):
     from . import fact_rates
     own = None
     can_fact = use_plan and params.get("plan_share") is not None
-    use_fact = st.checkbox("Уточнять план фактом за период: SKU с продажами от 3 шт. считаются по своей логистике и своему % услуг, остальные по плану",
-                           value=False, key="bp_use_fact", disabled=not can_fact)
+    use_fact = basis_choice == "План + факт за период" and can_fact
     if use_fact and can_fact:
         days = int(st.number_input("Период факта, дней (начало сдвигается на 1-е число месяца)", min_value=30,
                                    max_value=365, value=fact_rates.PERIOD_DAYS, step=30, key="bp_fact_days"))
@@ -304,6 +258,14 @@ def render_launch(config, data):
     counts = Counter(r["action"] for r in rows)
     for col, (key, label) in zip(st.columns(3), LAUNCH_ACTIONS.items()):
         col.metric(label, counts.get(key, 0))
+    upd = [r for r in rows if r["action"] == "update"]
+    ups = sum(1 for r in upd if (r.get("change_pct") or 0) > 0)
+    downs = sum(1 for r in upd if (r.get("change_pct") or 0) < 0)
+    biggest = max((abs(r.get("change_pct") or 0) for r in upd), default=0)
+    facts = sum(1 for r in rows if r.get("basis") == "факт")
+    st.caption(f"К записи: цена вырастет у {ups}, снизится у {downs}, максимальное изменение {biggest:.1f} %. "
+               f"Основа «факт»: {facts} SKU, остальные по плану.")
+    only_changes = st.checkbox("Показывать только то, что будет записано", value=True, key="bp_only_changes")
     table = pd.DataFrame([{
         "Артикул": r["offer_id"], "Действие": LAUNCH_ACTIONS[r["action"]], "Себестоимость": r["cost"],
         "Остаток у поставщика": r["stock"], "Поставщик + доставка": r["supplier_retail"],
@@ -314,8 +276,9 @@ def render_launch(config, data):
         "Новое ограничение": r["new_limit"], "Комиссия, %": r["commission"], "Индекс цены": r["index"],
         "Основа": r.get("basis", ""), "Примечание": r["note"],
     } for r in rows])
-    st.dataframe(table, width="stretch", hide_index=True)
-    st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
+    view = table[table["Действие"] == "Записать"] if only_changes else table
+    st.dataframe(view, width="stretch", hide_index=True)
+    st.download_button("Скачать полную таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
                        "base_price_launch.csv", "text/csv")
     items = [r["item"] for r in rows if r["item"]]
     fresh = time.time() - state["at"] < 1800
@@ -324,11 +287,17 @@ def render_launch(config, data):
         st.warning("Список устарел, нажмите «Показать, что изменится» ещё раз.")
     elif not same:
         st.warning("Настройки изменились, нажмите «Показать, что изменится» ещё раз.")
-    count = int(st.number_input("Сколько товаров записать (0 = все)", min_value=0, max_value=5000, value=5, step=1,
+    count = int(st.number_input("Пробная запись: первые N товаров (0 = все)", min_value=0, max_value=5000, value=5, step=1,
                                 key="bp_launch_n"))
     chosen = items[:count] if count else items
     st.caption(f"К записи сейчас: {len(chosen)} из {len(items)}.")
     agree = st.checkbox("Я проверил список, записать цены в Ozon", key="bp_launch_agree")
+    blockers = [text for bad, text in (
+        (not chosen, "нет товаров к записи"), (not fresh, "список устарел"),
+        (not same, "настройки изменились после просмотра"), (not agree, "не поставлена галочка проверки"),
+        (bool(stale), "себестоимость в базе расходится с costs_all.csv")) if bad]
+    if blockers:
+        st.caption("Запись пока недоступна: " + "; ".join(blockers) + ".")
     if st.button("2. Записать в Ozon", disabled=not chosen or not fresh or not same or not agree or bool(stale)):
         with st.spinner("Записываю в Ozon..."):
             from .ozon_client import OzonClient
@@ -363,14 +332,14 @@ def render(config):
             except Exception as exc:
                 st.session_state.pop("bp_data", None)
                 import traceback
-                st.error("Не удалось подготовить данные. Сообщите разработчику.")
-                st.code(traceback.format_exc(), language="text")
+                st.error("Не удалось подготовить данные. Часто это сбой связи с Google Sheets: "
+                         "нажмите «Обновить данные» ещё раз.")
+                with st.expander("Подробности для разработчика"):
+                    st.code(traceback.format_exc(), language="text")
                 return
     data = st.session_state["bp_data"]
     base = data["base"]
     st.caption(f"Общие расходы Ozon: {data['overhead']:.1f} % выручки. Цены из базы на {data['fetched'] or 'неизвестную дату'}.")
-    render_bulk(data)
-    st.divider()
     render_launch(config, data)
     st.divider()
     st.subheader("Карточка SKU")

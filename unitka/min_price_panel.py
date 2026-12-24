@@ -94,7 +94,8 @@ def render(config):
                 st.caption(f"Ближайшее окончание срока: {when}.")
         with st.expander("Подробности для разработчика (сроки)"):
             st.code(timer_state["out"][-3000:], language="text")
-        if st.button("Продлить срок на 30 дней", disabled=timer_state["rc"] != 0):
+        ok_renew = st.checkbox("Я проверил сроки, продлить в Ozon", key="mp_renew_ok")
+        if st.button("Продлить срок на 30 дней", disabled=timer_state["rc"] != 0 or not ok_renew):
             with st.spinner("Продлеваю срок в Ozon..."):
                 rc, out = run_module(TIMER, ["--renew-within", RENEW_DAYS, "--apply", "--confirm", RENEW_CONFIRM],
                                      config.PROJECT)
@@ -104,49 +105,6 @@ def render(config):
                 st.code(out[-3000:], language="text")
 
     st.divider()
-    st.subheader("Изменить маржу")
+    st.subheader("Где менять ограничение")
     st.info("Ограничение для акций записывается вместе с ценой на странице «Базовая цена», «Первый запуск»: "
             "там один расчёт по плановой юнит-экономике (или с уточнением фактом). Здесь можно только продлить срок.")
-    return
-    if st.button("1. Показать, что изменится"):
-        st.session_state.pop("mp_preview", None)
-        st.session_state["mp_agree"] = False
-        with st.spinner("Считаю пороги и читаю цены в Ozon, это 1–3 минуты..."):
-            try:
-                st.session_state["mp_preview"] = preview(config.PROJECT)
-            except Exception as exc:
-                st.error("Не удалось подготовить список. Сообщите разработчику.")
-                st.code(str(exc), language="text")
-    state = st.session_state.get("mp_preview")
-    if not state:
-        return
-    rows = state["rows"]
-    left, right = st.columns(2)
-    left.metric("Порогов будет записано", len(rows))
-    right.metric("Пропущено как небезопасные", state["skipped"])
-    when = soonest(state["timer_out"])
-    if when:
-        st.caption(f"Ближайшее окончание срока: {when}.")
-    if rows:
-        st.dataframe(pd.DataFrame([{"Артикул": r["offer"], "Цена": r["price"],
-                                    "Порог сейчас": r["old_min"], "Порог новый": r["new"]} for r in rows]),
-                     width="stretch", hide_index=True)
-    elif not state["skipped"]:
-        st.info("Пороги уже соответствуют марже, будет только продлён срок.")
-    with st.expander("Подробности для разработчика"):
-        st.code(state["writer_out"][-3000:] + "\n" + state["timer_out"][-2000:], language="text")
-    fresh = time.time() - state["at"] < PREVIEW_TTL
-    problem = not (state["writer_ok"] and state["timer_ok"])
-    if problem:
-        st.error("Проверка не прошла, запись заблокирована. Покажите подробности разработчику.")
-    elif not fresh:
-        st.warning("Список устарел, нажмите «Показать, что изменится» ещё раз.")
-    agree = st.checkbox("Я проверил список, обновить ограничение в Ozon", key="mp_agree")
-    if st.button("2. Обновить ограничение в Ozon", disabled=problem or not fresh or not agree):
-        with st.spinner("Записываю в Ozon..."):
-            steps = apply(state, config.PROJECT)
-        st.session_state.pop("mp_preview", None)
-        for name, rc, out in steps:
-            (st.success if rc == 0 else st.error)(f"{name}: {'готово' if rc == 0 else 'ошибка'}")
-            with st.expander(f"{name}: подробности"):
-                st.code(out[-3000:], language="text")
