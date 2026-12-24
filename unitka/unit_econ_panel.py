@@ -195,6 +195,21 @@ def render_fact():
             only_loss = st.checkbox("Только убыточные", value=True, key="ue_only_loss")
             view = drivers[drivers["Прибыль"] < 0] if only_loss else drivers
             st.dataframe(view, width="stretch", hide_index=True)
+    with st.expander("Динамика по месяцам (с начала года)"):
+        if st.button("Показать помесячно", key="ue_monthly_btn"):
+            st.session_state["ue_monthly_on"] = True
+        if st.session_state.get("ue_monthly_on"):
+            from .unit_econ_monthly import month_ranges, monthly_rows
+            try:
+                rows = monthly_rows(lambda a, b: _cached_fact(st, a, b), month_ranges(today.year, today))
+            except Exception:
+                st.error("Не удалось посчитать помесячно.")
+                st.code(traceback.format_exc(), language="text")
+            else:
+                monthly = pd.DataFrame(rows)
+                st.line_chart(monthly.set_index("Месяц")[["Маржа, %", "Комиссия, %", "Общие расходы, %"]])
+                st.dataframe(monthly, width="stretch", hide_index=True)
+                st.caption("Текущий месяц посчитан по сегодняшний день.")
 
 
 def _plan_path(config):
