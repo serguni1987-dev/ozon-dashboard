@@ -16,6 +16,7 @@ BATCH = 1000
 PAGES_MAX = 2000
 CURRENCY = "RUB"
 SCOPE_PROBLEM, SCOPE_ALL = "problem", "all"
+TARGET_MARGIN = 0.10
 
 
 def money(value):
@@ -131,6 +132,17 @@ def build_rows(pairs, offers, econ=None, stocks=None):
         profit = None
         if e and act > 0 and e.get("cost") and e.get("rates") is not None:
             profit = round(act * (1 - float(e["rates"]) / 100.0) - float(e.get("fixed") or 0.0) - float(e["cost"]), 0)
+        break_even = target_price = None
+        if e and e.get("cost") and e.get("rates") is not None:
+            unit_cost = float(e.get("fixed") or 0.0) + float(e["cost"])
+            share = 1 - float(e["rates"]) / 100.0
+            if share > 0:
+                break_even = round(unit_cost / share, 0)
+            if share - TARGET_MARGIN > 0:
+                target_price = round(unit_cost / (share - TARGET_MARGIN), 0)
+        verdict = ""
+        if act > 0 and break_even is not None:
+            verdict = "loss" if act < break_even else ("ok" if target_price is not None and act >= target_price else "thin")
         rows.append({
             "action_id": int(action["id"]), "action": action.get("title") or "", "type": action.get("action_type") or "",
             "add_mode": product.get("add_mode") or "", "offer_id": offer, "product_id": pid,
@@ -141,6 +153,9 @@ def build_rows(pairs, offers, econ=None, stocks=None):
             "ozon_stock": (stocks or {}).get(offer) if stocks is not None else None,
             "min_stock": product.get("min_stock"), "auto_add_dates": list(action.get("auto_add_dates") or []),
             "end": action.get("date_end") or "",
+            "break_even": break_even, "target_price": target_price, "verdict": verdict,
+            "margin_pct": round(profit / act * 100.0, 1) if profit is not None and act > 0 else None,
+            "estimate": bool(e and e.get("estimate")),
         })
     rows.sort(key=lambda r: (r["profit"] is None, r["profit"] or 0.0, r["offer_id"]))
     return rows

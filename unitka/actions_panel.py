@@ -6,6 +6,8 @@ from pathlib import Path
 
 from . import actions_apply
 
+VERDICTS = {"ok": "Выгодно", "thin": "На грани", "loss": "Убыток"}
+
 SCOPES = {actions_apply.SCOPE_PROBLEM: "Только проблемные: в акции дешевле базовой цены и ниже ограничения или в убыток",
           actions_apply.SCOPE_ALL: "Все товары выбранных акций"}
 
@@ -21,6 +23,36 @@ def econ_from_data(data):
         econ[str(offer)] = {"cost": float(cost), "fixed": float(rec.get("fixed_unit") or 0.0),
                             "rates": float(rates) + float((data or {}).get("overhead") or 0.0)}
     return econ
+
+
+def _db_lookup(offer):
+    from .readonly_db import open_readonly
+    row = open_readonly().cursor().execute(
+        "SELECT p.cost_price, cp.sales_percent_fbs FROM products p "
+        "LEFT JOIN current_prices cp ON cp.offer_id = p.offer_id WHERE p.offer_id = ?", (offer,)).fetchone()
+    return (row[0], row[1]) if row else None
+
+
+def add_fallback(econ, data, offers, lookup=None):
+    """Для SKU вне «Базовой цены»: себестоимость из products, комиссия из current_prices, остальное - медианы по известным SKU."""
+    import statistics
+    recs = [(item.get("rec") or {}) for item in ((data or {}).get("items") or {}).values()]
+    extra = [float(r["rates_pct"]) - float(r["commission_pct"]) for r in recs
+             if r.get("rates_pct") is not None and r.get("commission_pct") is not None]
+    fixed = [float(r["fixed_unit"]) for r in recs if r.get("fixed_unit") is not None]
+    if not extra or not fixed:
+        return econ
+    extra_pct, fixed_unit = statistics.median(extra), statistics.median(fixed)
+    overhead = float((data or {}).get("overhead") or 0.0)
+    lookup = lookup or _db_lookup
+    result = dict(econ)
+    for offer in sorted({o for o in offers if o and o not in econ}):
+        found = lookup(offer)
+        if not found or not found[0] or not found[1]:
+            continue
+        result[offer] = {"cost": float(found[0]), "fixed": fixed_unit,
+                         "rates": float(found[1]) + extra_pct + overhead, "estimate": True}
+    return result
 
 
 def read_state(config):
@@ -42,6 +74,7 @@ def read_state(config):
         except Exception:
             data = None
     econ = econ_from_data(data)
+    econ = add_fallback(econ, data, offers.values())
     return {"rows": actions_apply.build_rows(pairs, offers, econ, stocks), "at": time.time(), "econ": bool(econ)}
 
 
@@ -83,9 +116,12 @@ def render(config):
         "Базовая цена": r["base_price"], "Цена в акции": r["action_price"], "Скидка в акции, %": r["discount_pct"],
         "Ограничение": r["limit"],
         "Ниже ограничения": "да" if r["below_limit"] else "", "Себестоимость": r["cost"],
-        "Прибыль на штуку (оценка)": r["profit"], "Остаток на Ozon": r["ozon_stock"],
+        "Прибыль на штуку (оценка)": r["profit"], "Маржа, %": r["margin_pct"], "Цена безубытка": r["break_even"], "Цена для маржи 10%": r["target_price"], "Вердикт": VERDICTS.get(r["verdict"], "") + (" (оценка)" if r.get("estimate") and r["verdict"] else ""), "Остаток на Ozon": r["ozon_stock"],
         "Акция до": r["end"][:10],
     } for r in shown])
+    verdicts = [r["verdict"] for r in shown]
+    st.caption(f"Выгодно: {verdicts.count('ok')}, на грани: {verdicts.count('thin')}, убыток: {verdicts.count('loss')}. "
+               "«Выгодно» — маржа при цене акции не ниже 10% по плановой экономике.")
     st.dataframe(table, width="stretch", hide_index=True)
     st.download_button("Скачать таблицу (CSV)", table.to_csv(index=False).encode("utf-8-sig"),
                        "actions_overview.csv", "text/csv")
