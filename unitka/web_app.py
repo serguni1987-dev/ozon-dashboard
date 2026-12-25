@@ -13,7 +13,7 @@ import ollama
 import pandas as pd
 import streamlit as st
 from google.oauth2.service_account import Credentials
-from unitka import checklist, config, freshness, limit_deadline, today_view, upload_summary
+from unitka import checklist, config, freshness, limit_deadline, seller_cancels, today_view, upload_summary
 from unitka.readonly_db import open_readonly
 from unitka import refresh_sheets
 from unitka import min_price_panel
@@ -75,6 +75,15 @@ def load_limit_deadline(db_revision):
     conn = open_readonly()
     try:
         return limit_deadline.summary(conn, datetime.datetime.now(datetime.timezone.utc))
+    finally:
+        conn.close()
+
+
+@st.cache_data(ttl=300, max_entries=2, show_spinner=False)
+def load_seller_cancels(db_revision):
+    conn = open_readonly()
+    try:
+        return seller_cancels.summary(conn, datetime.date.today())
     finally:
         conn.close()
 
@@ -165,6 +174,12 @@ def render_today():
         deadline = None
     if deadline:
         getattr(st, deadline["level"])(deadline["text"])
+    try:
+        cancels = load_seller_cancels(revision())
+    except Exception:
+        cancels = None
+    if cancels:
+        getattr(st, cancels["level"])(cancels["text"])
 
     now = datetime.datetime.now()
     records = checklist.get_all(CHECKLIST_PATH)
