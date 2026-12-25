@@ -28,9 +28,12 @@ SOURCES = [
     dict(name="Начисления Ozon (деньги)", table="accruals", col="date", kind="date", limit=2, mode="авто",
          loaded_sql="SELECT MAX(fetched_at) FROM load_log"),
     dict(name="Реализация по дням", table="realization_daily", col="date", kind="date", limit=2, mode="авто",
-         loaded_col="fetched_at"),
-    dict(name="Отправления (заказы)", table="postings_daily", col="date", kind="date", limit=3, mode="авто",
-         note="Дата последнего заказа в базе."),
+         loaded_col="fetched_at", status_from_loaded=True,
+         loaded_sql="SELECT MAX(fetched_at) FROM load_log WHERE status='ok'",
+         error_sql="SELECT COUNT(*) FROM load_log WHERE status='error' AND date >= ?",
+         note="Статус - по последней успешной загрузке: начисления появляются после доставки, дни без них - норма."),
+    dict(name="Отправления (заказы)", table="postings_daily", col="date", kind="date", limit=3, mode="авто", info=True,
+         note="Дата последнего заказа: дни без заказов - норма. Сбой загрузки виден по статусу ночного запуска."),
     dict(name="Месячный отчёт о реализации", table="monthly_reports", col="month", kind="month", mode="авто",
          loaded_col="fetched_at", note="Ozon выпускает отчёт за прошлый месяц до 8-го числа."),
     dict(name="Воронка и аналитика (вручную)", table="analytics_manual", col="date", kind="date", limit=7,
@@ -178,6 +181,10 @@ def collect(conn, now: datetime | None = None) -> list[dict]:
             hb = _parse_dt(_scalar(conn, src["loaded_sql"]))
             if hb:
                 item["status"] = _classify((now - hb).total_seconds() / 3600, 26)
+            since = (today - timedelta(days=7)).isoformat()
+            if src.get("error_sql") and item["status"] == OK and conn.execute(src["error_sql"], (since,)).fetchone()[0]:
+                item["status"] = STALE
+                item["note"] += " Есть дни с ошибкой загрузки за последнюю неделю."
         if src.get("info"):
             item["status"] = INFO
     return out
