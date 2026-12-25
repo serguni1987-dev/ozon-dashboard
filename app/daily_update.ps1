@@ -150,6 +150,10 @@ if (-not (Invoke-CmdRetry "py" @("fetch_current_stocks.py") -MaxAttempts 1)) {
 }
 Set-Location $ProjectRoot
 
+# Сроки ограничения для акций: ночной снимок для «Сегодня» (чтение из Ozon; сбой на итог запуска не влияет).
+& py -m unitka.min_price_timer --save 2>&1 | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0) { Write-Host "  Сроки ограничения не прочитаны." -ForegroundColor Yellow }
+
 # === 1. P&L ===
 Write-Host "[1/14] P&L (старый пайплайн)..." -ForegroundColor Yellow
 Set-Location (Join-Path $ProjectRoot "app")

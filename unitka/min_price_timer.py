@@ -84,7 +84,17 @@ def _all_limit_offers(mapped):
         con.close()
 
 
-def run(days, send, inactive_out=None):
+def _save_snapshot(groups):
+    import sqlite3
+    from . import config, limit_deadline
+    con = sqlite3.connect(str(config.DB_PATH), timeout=30)
+    try:
+        return limit_deadline.save_snapshot(con, groups, datetime.now(timezone.utc))
+    finally:
+        con.close()
+
+
+def run(days, send, inactive_out=None, save=False):
     from .ozon_client import OzonClient
 
     _floors, mapping, app_dir = _load_floors()
@@ -98,6 +108,8 @@ def run(days, send, inactive_out=None):
         log.info("Soonest expiry: %s until %s", offer, expired)
     for offer, _pid, _expired in groups["inactive"]:
         log.warning("%s: min price timer is inactive; rewrite the limit with min_price_writer", offer)
+    if save:
+        log.info("Timer snapshot saved: %s rows", _save_snapshot(groups))
     if inactive_out:
         Path(inactive_out).write_text(json.dumps([o for o, _p, _e in groups["inactive"]]), encoding="utf-8")
     if not send:
@@ -133,12 +145,13 @@ def main(argv=None):
     parser.add_argument("--apply", action="store_true", help="Send renewals; needs --confirm")
     parser.add_argument("--confirm", default="", help=f"Must equal {CONFIRM_PHRASE} for --apply")
     parser.add_argument("--inactive-out", help="Write inactive offer_ids to this JSON file")
+    parser.add_argument("--save", action="store_true", help="Save timer snapshot to the database for the Today page")
     args = parser.parse_args(argv)
     if not 1 <= args.renew_within <= 31:
         parser.error("--renew-within must be 1..31")
     if args.apply and args.confirm != CONFIRM_PHRASE:
         parser.error(f"--apply is BLOCKED without --confirm {CONFIRM_PHRASE}")
-    return run(args.renew_within, args.apply, args.inactive_out)
+    return run(args.renew_within, args.apply, args.inactive_out, args.save)
 
 
 if __name__ == "__main__":
