@@ -51,5 +51,5 @@ def test_missing_table_is_silent():
 
 def test_cli_save_flag(monkeypatch):
     calls = []
-    monkeypatch.setattr(timer, "run", lambda days, send, inactive_out=None, save=False: calls.append(save) or 0)
+    monkeypatch.setattr(timer, "run", lambda days, send, inactive_out=None, save=False, reactivate=False: calls.append(save) or 0)
     assert timer.main(["--save"]) == 0 and calls == [True]

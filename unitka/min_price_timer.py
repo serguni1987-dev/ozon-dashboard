@@ -94,7 +94,32 @@ def _save_snapshot(groups):
         con.close()
 
 
-def run(days, send, inactive_out=None, save=False):
+def _reactivate(client, inactive, app_dir, pause=3):
+    """Продлевает таймер у неактивных, затем читает статусы; возвращает артикулы, которые остались неактивными."""
+    ids = [pid for _o, pid, _e in inactive]
+    folder = Path(app_dir) / "logs"
+    folder.mkdir(exist_ok=True)
+    journal = folder / f"min_price_reactivate_{datetime.now():%Y%m%d_%H%M%S}.json"
+    record = {"inactive": inactive}
+    journal.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    responses = []
+    for start in range(0, len(ids), CHUNK):
+        responses.append(client._post("/v1/product/action/timer/update",
+                                      {"product_ids": [str(i) for i in ids[start:start + CHUNK]]}))
+    if pause:
+        time.sleep(pause)
+    after = read_statuses(client, ids)
+    problems = [offer for offer, pid, _e in inactive
+                if not (after.get(pid) or {}).get("expired_at")
+                or not (after.get(pid) or {}).get("min_price_for_auto_actions_enabled")]
+    record.update({"responses": responses, "after": after, "problems": problems})
+    journal.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    log.info("Reactivated: %s; still inactive after readback: %s; journal: %s",
+             len(ids) - len(problems), problems, journal)
+    return problems
+
+
+def run(days, send, inactive_out=None, save=False, reactivate=False):
     from .ozon_client import OzonClient
 
     _floors, mapping, app_dir = _load_floors()
@@ -115,9 +140,10 @@ def run(days, send, inactive_out=None, save=False):
     if not send:
         log.info("Dry run: renewal requests sent: 0")
         return 0
+    inactive_problems = _reactivate(client, groups["inactive"], app_dir) if reactivate and groups["inactive"] else []
     if not groups["renew"]:
         log.info("Nothing to renew")
-        return 0
+        return 1 if inactive_problems else 0
     ids = [pid for _o, pid, _e in groups["renew"]]
     folder = app_dir / "logs"
     folder.mkdir(exist_ok=True)
@@ -136,7 +162,7 @@ def run(days, send, inactive_out=None, save=False):
     record.update({"responses": responses, "after": after, "problems": problems})
     journal.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info("Renewed: %s; not extended after readback: %s; journal: %s", len(ids), problems, journal)
-    return 1 if problems else 0
+    return 1 if problems or inactive_problems else 0
 
 
 def main(argv=None):
@@ -146,12 +172,15 @@ def main(argv=None):
     parser.add_argument("--confirm", default="", help=f"Must equal {CONFIRM_PHRASE} for --apply")
     parser.add_argument("--inactive-out", help="Write inactive offer_ids to this JSON file")
     parser.add_argument("--save", action="store_true", help="Save timer snapshot to the database for the Today page")
+    parser.add_argument("--reactivate", action="store_true", help="Also extend the timer of inactive offers; needs --apply")
     args = parser.parse_args(argv)
+    if args.reactivate and not args.apply:
+        parser.error("--reactivate needs --apply")
     if not 1 <= args.renew_within <= 31:
         parser.error("--renew-within must be 1..31")
     if args.apply and args.confirm != CONFIRM_PHRASE:
         parser.error(f"--apply is BLOCKED without --confirm {CONFIRM_PHRASE}")
-    return run(args.renew_within, args.apply, args.inactive_out, args.save)
+    return run(args.renew_within, args.apply, args.inactive_out, args.save, args.reactivate)
 
 
 if __name__ == "__main__":
