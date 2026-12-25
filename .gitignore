@@ -91,3 +91,13 @@ _diag*.py
 
 run_price_snapshot.bat
 price_snapshot.log
+
+# временные файлы и пробные скрипты
+/_*.py
+*.zip
+ozon-point*/
+point2_candidate*
+_patch_review_*/
+*_preview*.html
+grep_cost.txt
+margin_expense_integration.patch
