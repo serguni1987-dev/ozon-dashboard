@@ -243,6 +243,10 @@ if (-not (Invoke-PyRetry "unitka.calc_pulse")) {
 }
 
 
+# Акции Ozon: ночной снимок для «Сегодня» (чтение из Ozon; сбой на итог запуска не влияет).
+& py -m unitka.actions_watch 2>&1 | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0) { Write-Host "  Акции не прочитаны." -ForegroundColor Yellow }
+
 # === АВТОМАТИЧЕСКИЙ РЕПРАЙСИНГ (ПЛАВНЫЙ ШАГ) ===
 if ($SkipRepricer) {
     Write-Host "[New] Репрайсинг пропущен (-SkipRepricer)." -ForegroundColor Yellow
