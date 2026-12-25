@@ -150,6 +150,10 @@ if (-not (Invoke-CmdRetry "py" @("fetch_current_stocks.py") -MaxAttempts 1)) {
 }
 Set-Location $ProjectRoot
 
+# Сроки ограничения для акций: ночной снимок для «Сегодня» (чтение из Ozon; сбой на итог запуска не влияет).
+& py -m unitka.min_price_timer --save 2>&1 | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0) { Write-Host "  Сроки ограничения не прочитаны." -ForegroundColor Yellow }
+
 # === 1. P&L ===
 Write-Host "[1/14] P&L (старый пайплайн)..." -ForegroundColor Yellow
 Set-Location (Join-Path $ProjectRoot "app")
@@ -238,6 +242,10 @@ if (-not (Invoke-PyRetry "unitka.calc_pulse")) {
     Write-Host "  unitka.calc_pulse пропущен после повторов." -ForegroundColor Red
 }
 
+
+# Акции Ozon: ночной снимок для «Сегодня» (чтение из Ozon; сбой на итог запуска не влияет).
+& py -m unitka.actions_watch 2>&1 | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0) { Write-Host "  Акции не прочитаны." -ForegroundColor Yellow }
 
 # === АВТОМАТИЧЕСКИЙ РЕПРАЙСИНГ (ПЛАВНЫЙ ШАГ) ===
 if ($SkipRepricer) {

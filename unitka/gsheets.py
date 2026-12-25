@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 
 import gspread
@@ -76,11 +77,26 @@ def spreadsheet_id() -> str:
     return str(value) if value else DEFAULT_SPREADSHEET_ID
 
 
+def _with_retry(fn, tries: int = 4, pause: float = 2.0):
+    """Повторяет вызов при сетевых сбоях (например, WinError 10054)."""
+    def wrapper(*args, **kwargs):
+        for attempt in range(1, tries + 1):
+            try:
+                return fn(*args, **kwargs)
+            except OSError as exc:
+                if attempt == tries:
+                    raise
+                log.warning("Google Sheets: сбой сети (%s), повтор %s/%s", exc, attempt, tries - 1)
+                time.sleep(pause * attempt)
+    return wrapper
+
+
 def client() -> gspread.Client:
     global _client
     if _client is None:
         creds = Credentials.from_service_account_file(str(_creds_path()), scopes=SCOPES)
         _client = gspread.authorize(creds)
+        _client.open_by_key = _with_retry(_client.open_by_key)
     return _client
 
 

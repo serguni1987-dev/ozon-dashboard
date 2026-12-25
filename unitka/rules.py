@@ -85,6 +85,27 @@ def check_price_below_min(sku_data: dict) -> Optional[Task]:
         action=_price_review_action(min_price, price), money_impact=gap)
 
 
+def check_price_below_full(sku_data: dict) -> Optional[Task]:
+    """Цена покрывает прямые расходы, но не общие расходы Ozon (реклама, подписки, штрафы)."""
+    price = _finite(sku_data.get("price"))
+    direct = _finite(sku_data.get("min_price"))
+    full = _finite(sku_data.get("min_price_full"))
+    stock = _finite(sku_data.get("stock"))
+    if (price is None or direct is None or full is None or stock is None or stock <= 0
+            or price <= 0 or direct <= 0 or full <= 0 or price < direct or price >= full):
+        return None
+    gap = (full - price) * stock
+    if not math.isfinite(gap):
+        return None
+    return Task(
+        rule_id="price_below_full", severity=2, sku=sku_data["sku"],
+        offer_id=sku_data.get("offer_id", ""),
+        problem=(f"Цена {_rub(price)} ₽ покрывает прямые расходы, но не общие расходы Ozon "
+                 f"(порог {_rub(full)} ₽; разрыв на остатке, не денежный убыток)"),
+        action="Проверить рекламу и общие расходы; цену менять только после пересмотра плановых параметров",
+        money_impact=gap)
+
+
 def check_out_of_stock(sku_data: dict) -> Optional[Task]:
     """Demand estimate, not a verified loss or unconditional purchase order."""
     stock = _finite(sku_data.get("stock"))
@@ -156,7 +177,8 @@ def check_negative_margin(sku_data: dict) -> Optional[Task]:
         action=action, money_impact=loss)
 
 
-ALL_RULES = [check_price_below_min, check_out_of_stock, check_dead_stock, check_negative_margin]
+ALL_RULES = [check_price_below_min, check_price_below_full, check_out_of_stock, check_dead_stock,
+             check_negative_margin]
 
 
 def _align_price_action_with_dead_stock(tasks, sku_data):

@@ -13,9 +13,13 @@ import ollama
 import pandas as pd
 import streamlit as st
 from google.oauth2.service_account import Credentials
-from unitka import checklist, config, freshness, today_view, upload_summary
+from unitka import actions_watch, checklist, config, freshness, limit_deadline, seller_cancels, today_view, upload_summary
 from unitka.readonly_db import open_readonly
 from unitka import refresh_sheets
+from unitka import min_price_panel
+from unitka import base_price_panel
+from unitka import actions_panel
+from unitka import unit_econ_panel
 from unitka.ai_sql_safety import get_schema, read_query
 
 st.set_page_config(page_title="Пульт Ozon AI", layout="wide")
@@ -64,6 +68,33 @@ def load_today(db_revision):
     finally:
         conn.close()
     return tasks, passports, fresh
+
+
+@st.cache_data(ttl=300, max_entries=2, show_spinner=False)
+def load_limit_deadline(db_revision):
+    conn = open_readonly()
+    try:
+        return limit_deadline.summary(conn, datetime.datetime.now(datetime.timezone.utc))
+    finally:
+        conn.close()
+
+
+@st.cache_data(ttl=300, max_entries=2, show_spinner=False)
+def load_seller_cancels(db_revision):
+    conn = open_readonly()
+    try:
+        return seller_cancels.summary(conn, datetime.date.today())
+    finally:
+        conn.close()
+
+
+@st.cache_data(ttl=300, max_entries=2, show_spinner=False)
+def load_actions_watch(db_revision):
+    conn = open_readonly()
+    try:
+        return actions_watch.summary(conn, datetime.datetime.now(datetime.timezone.utc))
+    finally:
+        conn.close()
 
 
 def last_success_text():
@@ -146,6 +177,24 @@ def render_today():
         st.code(str(exc), language="text")
         return
     render_freshness(fresh)
+    try:
+        deadline = load_limit_deadline(revision())
+    except Exception:
+        deadline = None
+    if deadline:
+        getattr(st, deadline["level"])(deadline["text"])
+    try:
+        cancels = load_seller_cancels(revision())
+    except Exception:
+        cancels = None
+    if cancels:
+        getattr(st, cancels["level"])(cancels["text"])
+    try:
+        watch = load_actions_watch(revision())
+    except Exception:
+        watch = None
+    if watch:
+        getattr(st, watch["level"])(watch["text"])
 
     now = datetime.datetime.now()
     records = checklist.get_all(CHECKLIST_PATH)
@@ -158,7 +207,7 @@ def render_today():
     closed_cards = [c for c in cards if c not in open_cards]
 
     st.subheader(f"Что требует внимания: товаров {len(open_cards)}")
-    rules_order = ["negative_margin", "price_below_min", "out_of_stock", "dead_stock"]
+    rules_order = ["negative_margin", "price_below_min", "price_below_full", "out_of_stock", "dead_stock"]
     cols = st.columns(len(rules_order))
     for col, rid in zip(cols, rules_order):
         found = [t for c in open_cards for t in c["tasks"] if t["rule_id"] == rid]
@@ -237,9 +286,21 @@ def render_message(message):
 
 warm_up(MODEL)
 with st.sidebar:
-    page = st.radio("Раздел", ["Сегодня", "Чат с данными"], key="page")
+    page = st.radio("Раздел", ["Сегодня", "Ограничение в акциях", "Базовая цена", "Акции Ozon", "Юнит-экономика", "Чат с данными"], key="page")
 if page == "Сегодня":
     render_today()
+    st.stop()
+if page == "Ограничение в акциях":
+    min_price_panel.render(config)
+    st.stop()
+if page == "Базовая цена":
+    base_price_panel.render(config)
+    st.stop()
+if page == "Акции Ozon":
+    actions_panel.render(config)
+    st.stop()
+if page == "Юнит-экономика":
+    unit_econ_panel.render(config)
     st.stop()
 
 st.title("ИИ-Директор магазина VIVA HOME")

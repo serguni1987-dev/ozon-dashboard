@@ -79,26 +79,26 @@ def main(as_of=None):
     if last_date:
         cur.execute("""
             SELECT SUM((s.fbo_present + s.fbs_present) * c.cost_price)
-            FROM stock_daily s LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history GROUP BY sku)) c ON s.sku = c.sku
+            FROM stock_daily s LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history WHERE date_from <= ? GROUP BY sku)) c ON s.sku = c.sku
             WHERE s.date = ? AND (s.fbo_present + s.fbs_present) > 0
-        """, (last_date,))
+        """, (last_date, last_date))
         cur_inv = cur.fetchone()[0] or 0.0
 
         cur.execute("""
             SELECT s.sku, ((s.fbo_present + s.fbs_present) * c.cost_price) as val
-            FROM stock_daily s LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history GROUP BY sku)) c ON s.sku = c.sku
+            FROM stock_daily s LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history WHERE date_from <= ? GROUP BY sku)) c ON s.sku = c.sku
             WHERE s.date = ? AND (s.fbo_present + s.fbs_present) > 0
             AND s.sku NOT IN (SELECT sku FROM realization_daily WHERE date >= date(?, '-60 days') AND is_return = 0)
             ORDER BY val DESC LIMIT 3
-        """, (last_date, last_date))
+        """, (last_date, last_date, last_date))
         top_skus = [f"SKU {r[0]} ({r[1]:,.0f} руб.)" for r in cur.fetchall() if r[0]]
         
         cur.execute("""
             SELECT SUM((s.fbo_present + s.fbs_present) * c.cost_price)
-            FROM stock_daily s LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history GROUP BY sku)) c ON s.sku = c.sku
+            FROM stock_daily s LEFT JOIN (SELECT sku, cost_price FROM product_cost_history WHERE (sku, date_from) IN (SELECT sku, MAX(date_from) FROM product_cost_history WHERE date_from <= ? GROUP BY sku)) c ON s.sku = c.sku
             WHERE s.date = ? AND (s.fbo_present + s.fbs_present) > 0
             AND s.sku NOT IN (SELECT sku FROM realization_daily WHERE date >= date(?, '-60 days') AND is_return = 0)
-        """, (last_date, last_date))
+        """, (last_date, last_date, last_date))
         non_liquid = cur.fetchone()[0] or 0.0
 
     conn.close()

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 CARD_RULE = "sku"      # ключ статуса карточки в checklist.db вместе с артикулом SKU
 
-TIER = {"negative_margin": 0, "price_below_min": 0, "out_of_stock": 1, "dead_stock": 2}
+TIER = {"negative_margin": 0, "price_below_min": 0, "price_below_full": 1, "out_of_stock": 1, "dead_stock": 2}
 TITLE = {
     "negative_margin": "Отрицательная маржа",
     "price_below_min": "Цена ниже порога",
+    "price_below_full": "Цена не покрывает общие расходы",
     "out_of_stock": "Нет в наличии",
     "dead_stock": "Неликвид",
 }
@@ -32,6 +33,7 @@ def _rule_tier(rule_id: str, passport: dict) -> float:
 KIND = {
     "negative_margin": "убыток за 30 дней",
     "price_below_min": "ценовой разрыв на остатке, не денежный убыток",
+    "price_below_full": "разрыв до общих расходов на остатке, не убыток",
     "out_of_stock": "упущенная выручка, оценка",
     "dead_stock": "капитал в товаре, не убыток",
 }

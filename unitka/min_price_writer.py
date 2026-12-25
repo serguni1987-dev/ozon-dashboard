@@ -52,7 +52,7 @@ def build_apply_items(plan, cards, offers):
         price, old, minimum = card["price"], card["old_price"], task["min_price"]
         if not (float(price).is_integer() and float(old).is_integer()):
             skipped.append((offer, "price or old_price is not whole rubles"))
-        elif not minimum < price:
+        elif minimum > price or (minimum == price and not task.get("capped")):
             skipped.append((offer, "min_price is not below price"))
         elif minimum < price * MIN_SHARE:
             skipped.append((offer, "min_price is below 50% of price"))
@@ -109,15 +109,33 @@ def _load_floors():
     return floors, mapping, path.parent
 
 
-def run(offers, send, scope=None, expect=None):
+def cap_plan(plan, cards, floors, mapping):
+    """Tasks for offers outside the settable plan: keep a safe limit, otherwise cap it at the price."""
+    have = {task["offer_id"] for task in plan}
+    sku_of = {offer: sku for sku, offer in mapping.items()}
+    extra = []
+    for offer, card in sorted(cards.items()):
+        if offer in have:
+            continue
+        direct = _positive((floors.get(sku_of.get(offer)) or {}).get("min_direct"))
+        now = card["min_price"]
+        keep = 0 < now <= card["price"] and (direct is None or now >= direct)
+        extra.append({"offer_id": offer, "min_price": now if keep else card["price"], "capped": True})
+    return plan + extra
+
+
+def run(offers, send, scope=None, expect=None, include=None):
     from .ozon_client import OzonClient
 
     floors, mapping, app_dir = _load_floors()
     client = OzonClient()
     cards = read_price_cards(client, list(mapping.values()))
     plan, _blocked = build_floor_plan(floors, mapping, {o: c["price"] for o, c in cards.items()})
+    plan = cap_plan(plan, cards, floors, mapping)
     if scope:
         offers = select_offers(plan, cards, scope)
+        if include:
+            offers = list(dict.fromkeys(offers + [o for o in include if o in cards]))
     items, skipped = build_apply_items(plan, cards, offers)
     if expect is not None and len(items) != expect:
         log.error("Plan has %s items to send, expected %s; nothing sent", len(items), expect)
@@ -171,6 +189,7 @@ def main(argv=None):
     parser.add_argument("--offers", default="", help="Comma-separated offer_id list")
     parser.add_argument("--scope", choices=["raise", "all"], help="Whole plan: raise = only limits that go up")
     parser.add_argument("--expect", type=int, help="Required with --scope --apply: previewed number of items")
+    parser.add_argument("--include-file", help="JSON list of offer_ids to rewrite even if the limit is unchanged")
     parser.add_argument("--apply", action="store_true", help="Send to Ozon; needs --confirm")
     parser.add_argument("--confirm", default="", help=f"Must equal {CONFIRM_PHRASE} for --apply")
     args = parser.parse_args(argv)
@@ -184,7 +203,12 @@ def main(argv=None):
         parser.error(f"--offers needs 1..{MAX_APPLY} offer_id")
     if args.apply and args.confirm != CONFIRM_PHRASE:
         parser.error(f"--apply is BLOCKED without --confirm {CONFIRM_PHRASE}")
-    return run(offers, send=args.apply, scope=args.scope, expect=args.expect)
+    include = None
+    if args.include_file:
+        if not args.scope:
+            parser.error("--include-file needs --scope")
+        include = json.loads(Path(args.include_file).read_text(encoding="utf-8"))
+    return run(offers, send=args.apply, scope=args.scope, expect=args.expect, include=include)
 
 
 if __name__ == "__main__":

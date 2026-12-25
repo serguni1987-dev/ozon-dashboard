@@ -27,6 +27,8 @@ from __future__ import annotations
 import logging
 from datetime import date
 
+from . import cost_asof
+
 log = logging.getLogger(__name__)
 
 DEFAULT_TAX_RATE_PCT = 5.0  # УСН «доходы − расходы», ставка по умолчанию (НАСТРОЙКИ!B1 имеет приоритет)
@@ -81,6 +83,7 @@ def _income_commission(cur, date_from: str, date_to: str):
 def ozon_pnl(cur, date_from: str, date_to: str) -> dict:
     """P&L по Ozon за [date_from, date_to). Даты — ISO 'YYYY-MM-DD'."""
     rng = (date_from, date_to)
+    steps = cost_asof.load_steps(cur)
 
     # Доходы и комиссия: для закрытых месяцев — из отчёта о реализации (monthly_reports,
     # совпадает с ЛК и Точкой до копейки), для открытых — из начислений accruals.
@@ -110,18 +113,18 @@ def ozon_pnl(cur, date_from: str, date_to: str) -> dict:
         if month not in available_months:
             continue
         closed_months.add(month)
-        cogs_monthly += _one(cur, f"""
-            SELECT COALESCE(SUM(
-                (COALESCE(COALESCE(json_extract(m.raw_json, '$.delivery_commission.quantity'), json_extract(m.raw_json, '$.delivery_commission_quantity')), m.quantity, 0)
-                 - COALESCE(COALESCE(json_extract(m.raw_json, '$.return_commission.quantity'), json_extract(m.raw_json, '$.return_commission_quantity')), 0)) * c.cost_price), 0)
+        cur.execute("""
+            SELECT m.sku, COALESCE(SUM(
+                COALESCE(COALESCE(json_extract(m.raw_json, '$.delivery_commission.quantity'), json_extract(m.raw_json, '$.delivery_commission_quantity')), m.quantity, 0)
+                - COALESCE(COALESCE(json_extract(m.raw_json, '$.return_commission.quantity'), json_extract(m.raw_json, '$.return_commission_quantity')), 0)), 0)
             FROM monthly_realization_rows m
-            LEFT JOIN ({_COST_LATEST}) c ON m.sku = c.sku
-            WHERE m.month = ?""", (month,))
+            WHERE m.month = ?
+            GROUP BY m.sku""", (month,))
+        month_day = cost_asof.month_end(month)
+        cogs_monthly += sum(float(q or 0) * cost_asof.cost_on(steps, sku, month_day) for sku, q in cur.fetchall())
 
     # Open/partial months use all products and their actual quantity.
     from .accrual_detail import iter_accrual_products, sku_key
-    cur.execute(_COST_LATEST)
-    daily_costs = {sku_key(sku): float(cost or 0) for sku, cost in cur.fetchall()}
     cogs_daily = 0.0
     cur.execute("SELECT DISTINCT substr(date,1,7) FROM accruals WHERE date >= ? AND date < ?", rng)
     cogs_estimated = any(row[0] not in closed_months for row in cur.fetchall())
@@ -129,7 +132,7 @@ def ozon_pnl(cur, date_from: str, date_to: str) -> dict:
         if row["date"][:7] in closed_months or row["accrued_category"] != "POSTING":
             continue
         sign = 1 if row["sale_price"] > 0 else -1 if row["sale_price"] < 0 else 0
-        cogs_daily += sign * row["quantity"] * daily_costs.get(row["sku"], 0.0)
+        cogs_daily += sign * row["quantity"] * cost_asof.cost_on(steps, row["sku"], row["date"])
 
     cogs = cogs_monthly + cogs_daily
     gross_profit = net_from_ozon - cogs
@@ -198,10 +201,10 @@ def inventory_value(cur, as_of=None) -> float | None:
     row = cur.fetchone()
     if not row or not row[0]:
         return 0.0
-    return _one(cur, f"""
-        SELECT COALESCE(SUM((s.fbo_present + s.fbs_present) * c.cost_price), 0)
-        FROM stock_daily s LEFT JOIN ({_COST_LATEST}) c ON s.sku = c.sku
-        WHERE s.date = ? AND (s.fbo_present + s.fbs_present) > 0""", (row[0],))
+    steps = cost_asof.load_steps(cur)
+    cur.execute("SELECT sku, fbo_present + fbs_present FROM stock_daily "
+                "WHERE date = ? AND fbo_present + fbs_present > 0", (row[0],))
+    return float(sum(float(q or 0) * cost_asof.cost_on(steps, sku, row[0]) for sku, q in cur.fetchall()))
 
 
 REGIME_DR = "Д-Р"          # УСН «доходы − расходы»: налог = ставка × (Д − Р), минимум 1 % от доходов

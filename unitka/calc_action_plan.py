@@ -25,6 +25,7 @@ HEADER = ["Срочность", "Артикул", "SKU", "Проблема", "Ч
 KIND_LABEL = {
     "negative_margin": "убыток за 30 дней",
     "price_below_min": "ценовой разрыв на остатке, не убыток",
+    "price_below_full": "разрыв до общих расходов на остатке, не убыток",
     "out_of_stock": "упущенная выручка, оценка",
     "dead_stock": "капитал в товаре, не убыток",
 }
@@ -158,6 +159,8 @@ def collect_sku_data(cur, tax=None, unit=None, today=None):
             "cost": cost,
             "price": price,
             "min_price": m.get("min_direct") or 0.0,
+            "min_price_full": m.get("min_full") or 0.0,
+            "target_price": m.get("target") or 0.0,
             "revenue_30d": revenue,
             "margin_pct": margin_pct,
             "sold_14d": int(round((eco_14.get(sku) or {}).get("delivered", 0))),
@@ -184,7 +187,7 @@ def build_tasks(cur, tax=None, unit=None, thresholds=None, today=None):
 
 
 # Приоритет вида задачи среди 🟡: сначала упущенные продажи, затем цена, затем неликвид.
-KIND_TIER = {"out_of_stock": 1, "price_below_min": 2, "dead_stock": 3}
+KIND_TIER = {"out_of_stock": 1, "price_below_min": 2, "price_below_full": 2, "dead_stock": 3}
 
 
 def order_tasks(tasks):

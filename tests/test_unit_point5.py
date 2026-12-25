@@ -8,10 +8,11 @@ def load_pkg():
     d=Path(tempfile.mkdtemp())
     (d/'finance_core.py').write_text('DEFAULT_TAX_RATE_PCT=5.0\nREGIME_DR="Д-Р"\n_COST_LATEST="SELECT sku, cost_price FROM product_cost_history"\ndef _month_bounds(a,b):\n    return [("2026-01","2026-01-01","2026-02-01")]\nPNL={}\ndef ozon_pnl(cur,a,b):\n    return PNL\n',encoding='utf-8')
     (d/'accrual_detail.py').write_text('ROWS=[]\ndef iter_accrual_products(cur,a,b):\n    return iter(ROWS)\n',encoding='utf-8')
+    (d/'cost_asof.py').write_bytes((ROOT/'cost_asof.py').read_bytes())
     (d/'unit_core.py').write_bytes((ROOT/'unit_core.py').read_bytes())
     pkg=types.ModuleType(PKG);pkg.__path__=[str(d)];sys.modules[PKG]=pkg
     mods={}
-    for n in ('finance_core','accrual_detail','unit_core'):
+    for n in ('finance_core','accrual_detail','cost_asof','unit_core'):
         s=importlib.util.spec_from_file_location(PKG+'.'+n,d/(n+'.py'));m=importlib.util.module_from_spec(s);sys.modules[s.name]=m;s.loader.exec_module(m);mods[n]=m
     return mods
 M=load_pkg()
