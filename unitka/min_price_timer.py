@@ -68,12 +68,28 @@ def classify(found, statuses, days, now):
     return groups
 
 
+def limit_offers(con, mapped):
+    """Артикулы с ограничением для акций: все из current_prices плюс известные писателю порогов."""
+    rows = con.execute("SELECT offer_id FROM current_prices WHERE min_price > 0").fetchall()
+    return sorted({r[0] for r in rows if r[0]} | {o for o in mapped if o})
+
+
+def _all_limit_offers(mapped):
+    import sqlite3
+    from . import config
+    con = sqlite3.connect(Path(config.DB_PATH).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        return limit_offers(con, mapped)
+    finally:
+        con.close()
+
+
 def run(days, send, inactive_out=None):
     from .ozon_client import OzonClient
 
     _floors, mapping, app_dir = _load_floors()
     client = OzonClient()
-    found = read_product_ids(client, list(mapping.values()))
+    found = read_product_ids(client, _all_limit_offers(mapping.values()))
     statuses = read_statuses(client, [v["product_id"] for v in found.values()])
     groups = classify(found, statuses, days, datetime.now(timezone.utc))
     log.info("Timer ok: %s; to renew (within %s days): %s; inactive: %s",
