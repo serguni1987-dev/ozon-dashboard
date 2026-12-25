@@ -194,6 +194,15 @@ def _ids(values):
     return out
 
 
+def journal_entries(removed, journal):
+    """Записи общего журнала: товары, убранные из акций (подтверждено повторным чтением)."""
+    name = Path(journal).name if journal else ""
+    return [{"sku": r.get("offer_id") or str(r.get("product_id")), "field": "promo",
+             "old": f"в акции «{r.get('action', '')}», цена участия {r.get('action_price')}",
+             "new": "убран из акции", "source": "manual",
+             "comment": "Пульт: Акции Ozon" + (f"; журнал {name}" if name else "")} for r in removed]
+
+
 def remove_products(client, rows, folder, reader=None, pause=3):
     """Убирает товары из акций: v2 deactivate, затем update с ценой выше лимита акции, затем отмена автодобавления.
     Журнал пишется до отправки; после записи состав акций читается заново."""

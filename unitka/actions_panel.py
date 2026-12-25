@@ -199,6 +199,11 @@ def render(config):
             from .ozon_client import OzonClient
             result = actions_apply.remove_products(OzonClient(), chosen, Path(config.DB_PATH).resolve().parent / "logs")
         st.session_state.pop("ac_state", None)
+        from . import log_change
+        _saved, log_error = log_change.log_many(actions_apply.journal_entries(result["removed"], result["journal"]),
+                                                str(config.DB_PATH))
+        if log_error:
+            st.warning("Запись в общий журнал изменений не сохранена: " + log_error)
         if result["errors"] or result["rejected"] or result["still_in"] or not result["verified"]:
             st.error(f"Отправлено {result['sent']}, убрано {len(result['removed'])}, "
                      f"осталось в акциях {len(result['still_in'])}, отклонено Ozon {len(result['rejected'])}.")

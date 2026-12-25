@@ -306,6 +306,11 @@ def render_launch(config, data):
             result = base_price_apply.write_prices(OzonClient(), chosen, before,
                                                    Path(config.DB_PATH).resolve().parent / "logs")
         st.session_state.pop("bp_launch", None)
+        from . import log_change
+        _saved, log_error = log_change.log_many(base_price_apply.journal_entries(chosen, before, result),
+                                                str(config.DB_PATH))
+        if log_error:
+            st.warning("Запись в общий журнал изменений не сохранена: " + log_error)
         if result["aborted"]:
             st.error(f"Цены в Ozon изменились после просмотра ({len(result['aborted'])} товаров). "
                      "Запись не выполнена, нажмите «Показать, что изменится» ещё раз.")

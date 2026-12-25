@@ -36,6 +36,34 @@ def log_change(sku: str, field: str, old_value, new_value, source: str = "manual
     logger.info("Изменение записано: SKU=%s, поле=%s, %s → %s", sku, field, old_value, new_value)
 
 
+def _text(value):
+    return None if value is None else str(value)
+
+
+def log_many(entries, db_path=None, timeout=10):
+    """Несколько записей журнала одной транзакцией. Не бросает исключений: возвращает (записано, текст ошибки)."""
+    import sqlite3
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rows = [(stamp, str(e["sku"]), e["field"], _text(e.get("old")), _text(e.get("new")),
+             e.get("source", "manual"), e.get("comment", "")) for e in entries]
+    if not rows:
+        return 0, ""
+    try:
+        if db_path is None:
+            from .config import DB_PATH
+            db_path = str(DB_PATH)
+        con = sqlite3.connect(db_path, timeout=timeout)
+        try:
+            with con:
+                con.executemany("INSERT INTO change_log (date, sku, field, old_value, new_value, source, comment) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001 - журнал не должен ломать операцию
+        return 0, str(exc)
+    return len(rows), ""
+
+
 if __name__ == "__main__":
     import sys
     if len(sys.argv) < 4:

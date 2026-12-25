@@ -231,6 +231,30 @@ def _differs(card, want):
     return any(float(card.get(k) or 0.0) != float(want.get(k) or 0.0) for k in ("price", "old_price", "min_price"))
 
 
+def journal_entries(items, before, result):
+    """Записи общего журнала: цена, зачёркнутая цена и ограничение, подтверждённые чтением после записи."""
+    failed = result.get("failed") or []
+    if result.get("aborted") or not result.get("sent"):
+        return []
+    if any(not (isinstance(r, dict) and r.get("offer_id")) for r in failed):
+        return []
+    bad = set(result.get("problems") or []) | {r["offer_id"] for r in failed}
+    name = Path(result["journal"]).name if result.get("journal") else ""
+    comment = "Пульт: Базовая цена" + (f"; журнал {name}" if name else "")
+    entries = []
+    for item in items:
+        offer = item["offer_id"]
+        if offer in bad:
+            continue
+        old = before.get(offer) or {}
+        for key in ("price", "old_price", "min_price"):
+            was, now = old.get(key), float(item[key])
+            if was is not None and float(was) == now:
+                continue
+            entries.append({"sku": offer, "field": key, "old": was, "new": now, "source": "manual", "comment": comment})
+    return entries
+
+
 def write_prices(client, items, before, folder, reader=None, pause=5):
     """Запись пачками. Если цены в Ozon изменились после просмотра, не пишет; после записи читает и сверяет."""
     reader = reader or read_cards
